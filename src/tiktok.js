@@ -343,7 +343,9 @@ export class TikTokSource extends EventEmitter {
     if (this.connection) this.connection.removeAllListeners?.();
     this.connection = this.criarConexao
       ? this.criarConexao(config.tiktokUsername)
-      : new TikTokLiveConnection(config.tiktokUsername);
+      // A 2.4 exige o objeto de opções: sem ele, o construtor lança TypeError e a live
+      // real quebrava ao conectar (desde a atualização para a 2.4.2, em 21/07/2026).
+      : new TikTokLiveConnection(config.tiktokUsername, { processInitialData: true, fetchRoomInfoOnConnect: true });
 
     this.#ouvir(WebcastEvent.GIFT, 'gift', (data) => {
       const presente = normalizarPresente(data);

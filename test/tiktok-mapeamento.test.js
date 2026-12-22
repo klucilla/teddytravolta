@@ -76,6 +76,14 @@ test('formato antigo (2.1.0, campos achatados) continua funcionando', () => {
   assert.equal(normalizarLikes({ user, likeCount: 7 }).count, 7);
 });
 
+test('a conexão REAL da biblioteca é criada sem erro com as opções (sem rede)', async () => {
+  const { TikTokLiveConnection } = await import('tiktok-live-connector');
+  assert.throws(() => new TikTokLiveConnection('teddy_teste'), TypeError, 'a 2.4 exige o objeto de opções');
+  const c = new TikTokLiveConnection('teddy_teste', { processInitialData: true, fetchRoomInfoOnConnect: true });
+  assert.equal(typeof c.connect, 'function');
+  assert.equal(c.options.processInitialData, true);
+});
+
 // ---------- conexão (com uma conexão falsa no lugar da biblioteca) ----------
 
 function conexaoFalsa(roteiro) {
