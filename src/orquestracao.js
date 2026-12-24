@@ -5,6 +5,8 @@
 import { EventEmitter } from 'node:events';
 import { config, log, paraLog } from './config.js';
 import { DESAFIOS } from './desafio.js';
+import { avisarSofrimento } from './llm.js';
+import { pedeAjuda } from './moderation.js';
 import { ThankQueue } from './queue.js';
 
 /**
@@ -48,8 +50,12 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
   const queue = new ThankQueue({
     ...opcoesFila,
     // Fala interrompida pelo operador: o card sai da tela e a cena volta para a dança
-    onInterrompido: () => {
+    onInterrompido: (a) => {
+      // O card do desafio sai de vez: sem fechar a janela junto, alguém venceria um desafio
+      // que ninguém mais vê
+      if (a.type === 'challenge') sessao.cancelarDesafio('o anúncio foi interrompido');
       overlay.broadcast({ type: 'ocultar_card' });
+      overlay.atualizarConfig();
       Promise.resolve(obs.encerrarCenaTemporaria?.()).catch(() => {});
     },
     onAnnounce: (a) => {
@@ -104,8 +110,10 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
   function usarMemoria(m) {
     memoria = m;
     m?.on('esquecido', (chave) => {
-      // Esqueceu: nada pendente dessa pessoa pode sair depois (nem o que já está falando)
-      queue.descartar((ev) => ev.chaveMemoria === chave && ev.type === 'retorno');
+      // Esqueceu: nada pendente dessa pessoa pode sair depois (nem o que já está falando).
+      // Vale também para a confirmação de um !lembrar anterior: "vou lembrar de você" depois
+      // do !esquecer diria o contrário do que aconteceu.
+      queue.descartar((ev) => ev.chaveMemoria === chave);
       const ap = queue.apresentacao;
       if (ap && ap.announcement.type === 'retorno' && ap.announcement.chaveMemoria === chave) queue.interromper(ap.id);
     });
@@ -191,9 +199,12 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
       presenca(c);
       bump();
       log('chat', cfg.logChat ? `${c.user}: ${paraLog(c.text)}` : `${c.user} comentou`);
+      // Aqui, e não junto da resposta: o aviso tem que sair com a IA desligada, lenta ou fora do ar
+      if (pedeAjuda(c.text)) avisarSofrimento(c.user);
       // Desafio-relâmpago: o primeiro comentário que for só o gatilho vence
       if (sessao.comentarioVenceDesafio(c.text)) {
         log('desafio', `🏆 vencedor: ${c.user}`);
+        overlay.atualizarConfig(); // o card do desafio encerrado sai já, não no próximo tick de 20s
         enfileirar({ type: 'challenge_win', ...c });
         return; // o campeão já ganha o anúncio; não precisa da resposta normal da IA
       }
@@ -212,6 +223,10 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
       liveNoAr = false;
       emitir('live', { noAr: false });
       sessao.desconectou();
+      // O que ainda não começou a ser falado e só faz sentido com público sai da fila. Um
+      // desafio em preparo na hora da queda era anunciado para ninguém e abria a janela.
+      queue.descartar((ev) => ['challenge', 'idle', 'coletiva'].includes(ev.type));
+      overlay.atualizarConfig(); // desafio cancelado: o card dele não pode ficar na tela
       log('teddy', 'TikTok desconectado: falas de engajamento e desafios em pausa até a live voltar');
     });
   }

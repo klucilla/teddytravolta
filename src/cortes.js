@@ -12,7 +12,8 @@ import path from 'node:path';
 import { config, log as logPadrao } from './config.js';
 
 const MESMO_TIPO_MS = 20 * 1000; // dois destaques iguais em 20 s viram um só
-const AVISO_SEM_GRAVACAO_MS = 5 * 60 * 1000;
+const MINUTO_MS = 60 * 1000;
+const AVISO_SEM_GRAVACAO_MS = 5 * MINUTO_MS;
 
 /** Rótulo do destaque para este anúncio (sem nomes), ou null se não é destaque. */
 export function rotuloDoDestaque(a) {
@@ -70,7 +71,9 @@ export function criarCortes({ orq, obs, dir = pastaDeDestaques(), agora = () => 
     const quando = agora();
     const registro = {
       quando: new Date(quando).toISOString(),
-      gravacaoInicio: quando - status.duracaoMs, // identifica a gravação (o arquivo do OBS)
+      gravacao: status.gravacao ?? undefined, // identifica a gravação (o arquivo do OBS)
+      // Só pela conta do relógio, cada pausa da gravação empurrava o início para a frente
+      gravacaoInicio: status.inicioMs ?? quando - status.duracaoMs,
       offsetMs: status.duracaoMs,
       tipo: a.type,
       rotulo,
@@ -110,10 +113,18 @@ export function criarCortes({ orq, obs, dir = pastaDeDestaques(), agora = () => 
 // ---------- recorte (usado pelo npm run cortes) ----------
 
 /**
- * Lê um arquivo de destaques (.jsonl) e devolve os registros válidos.
- * @returns {Promise<Array<{ gravacaoInicio: number, offsetMs: number, tipo: string, rotulo: string }>>}
+ * @typedef {{ quando?: string, gravacao?: string, gravacaoInicio: number, offsetMs: number, tipo: string, rotulo: string }} Destaque
+ *   gravacao não existe nos arquivos mais antigos.
+ * @typedef {{ inicio: number, itens: Destaque[] }} Gravacao
  */
-export async function lerDestaques(arquivo) {
+
+/**
+ * Lê um arquivo de destaques (.jsonl) e devolve os registros válidos.
+ * @param {string} arquivo
+ * @param {() => void} [aoIgnorar] chamado a cada linha estragada
+ * @returns {Promise<Destaque[]>}
+ */
+export async function lerDestaques(arquivo, aoIgnorar = () => {}) {
   const texto = await fs.readFile(arquivo, 'utf8');
   const lista = [];
   for (const linha of texto.split(/\r?\n/)) {
@@ -121,28 +132,133 @@ export async function lerDestaques(arquivo) {
     try {
       const r = JSON.parse(linha);
       if (Number.isFinite(r.gravacaoInicio) && Number.isFinite(r.offsetMs) && r.offsetMs >= 0) lista.push(r);
+      else aoIgnorar();
     } catch {
-      // linha cortada (encerramento à força): ignora
+      aoIgnorar(); // linha cortada (encerramento à força)
     }
   }
   return lista;
 }
 
+const INICIO_FOLGA_MS = 10 * 1000;
+const OUTRO_DIA_MS = 12 * 60 * MINUTO_MS;
+const quandoMs = (d) => Date.parse(d.quando) || d.gravacaoInicio + d.offsetMs;
+
+// `d` foi marcado depois de `anterior`: é a mesma gravação? null = não dá para provar.
+// Vale porque o OBS grava uma coisa de cada vez e o tempo gravado nunca anda mais rápido que
+// o relógio (na pausa, ele para).
+function mesmaGravacao(anterior, d) {
+  if (d.gravacao && d.gravacao === anterior.gravacao) return true;
+  if (d.offsetMs < anterior.offsetMs) return false; // o tempo gravado recomeçou
+  // Tem mais tempo gravado do que passou desde o anterior: já estava gravando naquela hora
+  if (quandoMs(d) - d.offsetMs <= quandoMs(anterior)) return true;
+  // O começo da gravação de `d` foi visto (não deduzido) e o identificador é outro
+  if (anterior.gravacao && d.gravacao?.startsWith('inicio-')) return false;
+  return Math.abs(d.gravacaoInicio - anterior.gravacaoInicio) <= INICIO_FOLGA_MS ? true : null;
+}
+
 /**
- * Separa os destaques por gravação (o mesmo arquivo do OBS tem o mesmo início, com folga
- * de alguns segundos) e escolhe a gravação que começou mais perto de `inicioArquivoMs`.
+ * Separa os destaques por gravação, da mais antiga para a mais nova. Na dúvida, separa: um
+ * destaque na gravação errada vira um corte no momento errado, pior do que um corte a menos.
+ * @param {Destaque[]} destaques
+ * @param {{ arquivoIndicado?: boolean }} [opcoes]
+ *   arquivoIndicado: o operador apontou o arquivo de destaques deste vídeo (--destaques);
+ *   então só separa o que com certeza é de outra gravação.
+ * @returns {Gravacao[]}
  */
-export function escolherGravacao(destaques, inicioArquivoMs, toleranciaMs = 10 * 1000) {
+export function separarGravacoes(destaques, { arquivoIndicado = false } = {}) {
+  /** @type {Gravacao[]} */
   const grupos = [];
-  for (const d of [...destaques].sort((a, b) => a.gravacaoInicio - b.gravacaoInicio)) {
-    const g = grupos.find((x) => Math.abs(x.inicio - d.gravacaoInicio) <= toleranciaMs);
-    if (g) g.itens.push(d);
-    else grupos.push({ inicio: d.gravacaoInicio, itens: [d] });
+  for (const d of [...destaques].sort((a, b) => quandoMs(a) - quandoMs(b))) {
+    const g = grupos[grupos.length - 1];
+    if (g && (mesmaGravacao(g.itens[g.itens.length - 1], d) ?? arquivoIndicado)) {
+      g.itens.push(d);
+      g.inicio = Math.min(g.inicio, d.gravacaoInicio); // a pausa só empurra para a frente
+    } else {
+      grupos.push({ inicio: d.gravacaoInicio, itens: [d] });
+    }
   }
-  if (grupos.length === 0) return [];
-  if (!Number.isFinite(inicioArquivoMs)) return grupos[grupos.length - 1].itens;
-  grupos.sort((a, b) => Math.abs(a.inicio - inicioArquivoMs) - Math.abs(b.inicio - inicioArquivoMs));
-  return grupos[0].itens.sort((a, b) => a.offsetMs - b.offsetMs);
+  return grupos;
+}
+
+/**
+ * Os destaques da gravação que começou mais perto de `inicioMs` (opções: separarGravacoes).
+ * A mais próxima só serve se for da mesma noite: um vídeo sem nenhum destaque era cortado nos
+ * momentos de uma live de outro dia.
+ * @returns {Destaque[]}
+ */
+export function escolherGravacao(destaques, inicioMs, { arquivoIndicado = false } = {}) {
+  const distancia = (g) => Math.abs(g.inicio - inicioMs);
+  const [escolhida] = separarGravacoes(destaques, { arquivoIndicado }).sort((x, y) => distancia(x) - distancia(y));
+  if (!escolhida || (!arquivoIndicado && distancia(escolhida) > OUTRO_DIA_MS)) return [];
+  return escolhida.itens;
+}
+
+/**
+ * Quando este vídeo começou a ser gravado. A criação do arquivo só serve no original do OBS:
+ * num MP4 convertido ao parar de gravar (ou numa cópia), ela é posterior — aí vale a última
+ * modificação menos a duração.
+ * @param {{ birthtimeMs: number, mtimeMs: number }} stat
+ * @param {number | null | undefined} duracaoMs
+ */
+export function inicioDoVideo({ birthtimeMs, mtimeMs }, duracaoMs) {
+  return Math.min(birthtimeMs || mtimeMs, mtimeMs - (duracaoMs || 0));
+}
+
+/**
+ * Os destaques deste vídeo, já no tempo dele, e os que ficaram de fora.
+ *
+ * No arquivo original do OBS, a criação é o começo exato, e isso decide: só vale o que foi
+ * marcado enquanto ele era gravado. Sem essa conferência, um vídeo sem nenhum destaque era
+ * cortado nos momentos da gravação anterior da mesma noite, e cada arquivo de uma gravação
+ * dividida pelo OBS era cortado nos momentos do primeiro. Numa cópia ou num MP4 convertido o
+ * começo é só aproximado (uma pausa o desloca), e fica a escolha pela gravação mais próxima.
+ * @param {Destaque[]} destaques
+ * @param {{ birthtimeMs: number, mtimeMs: number }} stat
+ * @param {number | null | undefined} duracaoMs
+ * @param {{ arquivoIndicado?: boolean }} [opcoes]
+ * @returns {{ destaques: Destaque[], outras: Gravacao[], foraDoTrecho: number }}
+ */
+export function destaquesDoVideo(destaques, stat, duracaoMs, { arquivoIndicado = false } = {}) {
+  const inicioMs = inicioDoVideo(stat, duracaoMs);
+  const grupos = separarGravacoes(destaques, { arquivoIndicado });
+  const original = duracaoMs > 0 && stat.birthtimeMs > 0 && stat.birthtimeMs <= stat.mtimeMs - duracaoMs + INICIO_FOLGA_MS;
+  if (arquivoIndicado || !original) {
+    const itens = escolherGravacao(destaques, inicioMs, { arquivoIndicado });
+    return { destaques: itens, outras: grupos.filter((g) => !g.itens.includes(itens[0])), foraDoTrecho: 0 };
+  }
+  const noTrecho = (d) => quandoMs(d) >= inicioMs - INICIO_FOLGA_MS && quandoMs(d) <= stat.mtimeMs + INICIO_FOLGA_MS;
+  const gravacao = grupos.find((g) => g.itens.some(noTrecho));
+  if (!gravacao) return { destaques: [], outras: grupos, foraDoTrecho: 0 };
+  const itens = gravacao.itens.filter(noTrecho);
+  // Começou bem depois da gravação: é a continuação de uma gravação dividida, e o tempo do OBS
+  // (contado desde o primeiro arquivo) não serve aqui. Uma pausa dentro dela não é descontada.
+  const continuacao = inicioMs - gravacao.inicio > INICIO_FOLGA_MS;
+  return {
+    destaques: continuacao ? itens.map((d) => ({ ...d, offsetMs: Math.max(0, quandoMs(d) - inicioMs) })) : itens,
+    outras: grupos.filter((g) => g !== gravacao),
+    foraDoTrecho: gravacao.itens.length - itens.length,
+  };
+}
+
+const dataHora = (ms) => new Date(ms).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+
+/**
+ * Explica, em linhas para o console, os destaques que não viraram corte ([] se todos viraram).
+ * @param {{ outras: Gravacao[], foraDoTrecho: number, estragadas: number }} fora
+ */
+export function explicarDeFora({ outras, foraDoTrecho, estragadas }) {
+  const deOutras = outras.reduce((n, g) => n + g.itens.length, 0);
+  const total = deOutras + foraDoTrecho + estragadas;
+  if (total === 0) return [];
+  const linhas = [`${total} destaque(s) de fora:`];
+  if (deOutras > 0) {
+    const datas = outras.slice(-3).map((g) => `${dataHora(g.inicio)}: ${g.itens.length}`).join('; ');
+    linhas.push(`  ${deOutras} de outra${outras.length > 1 ? `s ${outras.length} gravações` : ' gravação'} (${outras.length > 3 ? 'as últimas: ' : ''}${datas})`);
+  }
+  if (foraDoTrecho > 0) linhas.push(`  ${foraDoTrecho} fora do trecho deste vídeo (o OBS dividiu a gravação em mais de um arquivo? Corte os outros também)`);
+  if (estragadas > 0) linhas.push(`  ${estragadas} com a linha estragada no arquivo de destaques`);
+  return linhas;
 }
 
 /**

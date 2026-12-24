@@ -4,7 +4,7 @@ import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 
 export default defineConfig([
-  { ignores: ['node_modules/', 'assets/', 'coverage/'] },
+  { ignores: ['node_modules/', 'assets/', 'coverage/', 'tmp/'] },
   js.configs.recommended,
   {
     files: ['**/*.js'],

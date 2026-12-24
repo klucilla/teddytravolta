@@ -66,7 +66,7 @@ talking illusion).
 - [Node.js 22+](https://nodejs.org) (Node 24 LTS recommended; `tiktok-live-connector` 2.4 dependencies require 22+; the optional viewer memory needs 22.13+)
 - [OBS Studio 30+](https://obsproject.com) (WebSocket is built in)
 - ffmpeg: `winget install Gyan.FFmpeg.Essentials`
-- *(Optional)* [Ollama](https://ollama.com) with `ollama pull qwen2.5:7b-instruct`
+- *(Optional)* [Ollama](https://ollama.com) with `ollama pull gemma4:12b` (12 GB GPU or more) or `ollama pull qwen2.5:7b-instruct` (lighter)
 
 ## Install
 
@@ -91,6 +91,21 @@ music/jingle generation with Suno. *(Também disponível em
 You will end up with `assets/videos/*.mp4` and `assets/musica/*.mp3`.
 
 ## 2) Set up OBS
+
+**The quick way:** in OBS, turn on Tools → WebSocket Server Settings → **Enable** and copy the
+password into `OBS_PASSWORD` in your `.env`. Then run:
+
+```powershell
+npm run obs:montar
+```
+
+It creates a vertical profile (1080×1920) and a scene collection, both named **Teddy
+Travolta**, with each scene's video, the overlay, the music at -18 dB and desktop audio
+capture (that is how the voice reaches the live). It leaves your existing profiles and
+collections alone, and you can run it again at any time: it only adds what is missing. The
+microphone is up to you.
+
+**Or set it up by hand:**
 
 **Vertical video:** Settings → Video → Base and Output = `1080x1920`.
 
@@ -136,7 +151,12 @@ npm run simulador
 
 It generates a complete fake live: gifts, comments, joins, bursts, quiet moments and
 audience milestones. You hear the character, watch scenes switch and see the overlay
-cards — without being on air.
+cards — without being on air. About 10 minutes show every enabled feature, including a won
+challenge and a reached goal (with `META_TARGET` up to 12).
+
+**Preflight check (before every live):** `npm run checar` checks `.env`, OBS (resolution,
+scenes, videos, overlay and voice capture), the voice, the LLM and FFmpeg, and tells you what
+to fix. It changes nothing and doesn't connect to TikTok.
 
 **Rehearsal (before every live):** `npm run ensaio` plays a script of events in TikTok's real
 format, with real voice, overlay and OBS plus simulated failures, and prints a report at the
@@ -162,7 +182,7 @@ new room and resets the goal, the thank-yous and the counters. A drop and comeba
 **same** live keeps everything.
 
 **If the voice goes down mid-live** (Edge TTS unavailable), the system stops retrying
-for 1 minute and uses **generic backup lines** ("Valeu pelo presente, você é demais!"),
+for up to 1 minute and uses **generic backup lines** ("Valeu pelo presente, você é demais!"),
 generated and cached while the voice was working. Cards and scenes keep working.
 
 **Streaming to TikTok:** if your account has RTMP access, grab the stream key at
@@ -173,13 +193,15 @@ Settings → Stream → Custom. Without a key, plan B is **TikTok LIVE Studio**:
 
 ## Local LLM (optional, recommended)
 
-With `LLM_ENABLED=true` and Ollama running (`qwen2.5:7b-instruct`):
+With `LLM_ENABLED=true` and Ollama running (recommended: `gemma4:12b`; lighter: `qwen2.5:7b-instruct`):
 
 - **Varied phrases**: every thank-you is unique and in character (no repeated lists)
-- **Voice chat**: Teddy answers comments, with **two-layer moderation**: a
+- **Voice chat**: Teddy answers comments, with **three-layer moderation**: a
   deterministic filter blocks links, spam and profanity (including disguised forms such
-  as "p0rra") before the LLM, and the LLM's reply goes through the same filter before
-  it is spoken. The **username** of whoever interacts is filtered too: an offensive or
+  as "p0rra"); then the LLM classifies the comment (insult, hate, sexual, threat, scam,
+  politics, attempts to manipulate the bear...) and only cleared ones get an answer; and
+  the reply goes through the same filter before it is spoken. If the LLM can't classify it,
+  Teddy doesn't answer. No filter is perfect: keep an eye on the chat. The **username** of whoever interacts is filtered too: an offensive or
   spammy name becomes "amigo" (friend). One pending comment per person, and a
   configurable throttle
 - **Engagement lines**: during quiet moments he strikes up conversation with the audience
@@ -255,13 +277,15 @@ Options documented as "0 disables" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS`,
 
 | Problem | Fix |
 |---|---|
+| `o serviço de voz falhou (…); tentativa 2 de 3` | Edge TTS is slow for that voice and drops the request. Teddy retries by himself; if that fails, he uses a ready-made line without the person's name. If it keeps happening, try another `TTS_VOICE` (usually only one voice is slow) |
 | No audio | Check Windows' default output device; run `npm run test:tts` |
 | `Edge TTS WebSocket error: Unexpected server response: 403` | Microsoft changed the Edge TTS protocol and rejects old `msedge-tts` versions. Update the project (`git pull` + `npm install`; v1.1.1 requires 2.1.1+). If it happens again, `npm update msedge-tts` |
 | `spawn ffmpeg ENOENT` or "ffplay não encontrado" | FFmpeg is not on your PATH. Reinstall it with `winget install Gyan.FFmpeg.Essentials` and open a new terminal. Without it the system runs, but without the chant and without measuring speech duration |
 | `OBS indisponível (ECONNREFUSED)` | OBS closed or WebSocket disabled |
-| Won't connect to the live | With `TIKTOK_WAIT_FOR_LIVE=true` it keeps waiting for the live to start ("ainda não está no ar"). If it doesn't connect with the live on air, check `TIKTOK_USERNAME` (no @) |
+| Won't connect to the live | With `TIKTOK_WAIT_FOR_LIVE=true` it keeps waiting for the live to start ("ainda não está no ar"). If it doesn't connect with the live on air, check `TIKTOK_USERNAME` (no @). "não respondeu" means the service didn't answer, not that the live is closed: Teddy tries again by himself |
 | Blank overlay in OBS | Start the system first, or right-click the source → **Refresh** |
-| LLM ignoring comments | Ollama closed or cold model — see `LLM_TIMEOUT_MS`/`LLM_KEEP_ALIVE` |
+| LLM ignoring comments | The console says why: Ollama closed, model not installed (`ollama pull`), empty answer or comment blocked by moderation. If it is slow, see `LLM_TIMEOUT_MS`/`LLM_KEEP_ALIVE` |
+| OBS crashes when a command changes the resolution | OBS 32.1.2 bug in `SetVideoSettings`. `npm run obs:montar` works around it; other programs that use that command don't |
 | Likes don't trigger the moonwalk | Up to v1.0.0 every like batch counted as 1 (update). TikTok also delivers likes unpredictably, and the per-person count resets after 5 min without likes; that's why the moonwalk is also part of the dance rotation |
 | On a real live Teddy ignores the chat, thanks the same gift several times or skips the jingle on big gifts | That was the new `tiktok-live-connector` 2.4 event format, misread up to v1.0.0. Update to v1.1.0 (`git pull` + `npm install`) |
 | Challenge won by someone who didn't play | Since v1.1.0 only a comment that is **just** the trigger wins ("TEDDY!!!" wins; "good night Teddy" doesn't) |

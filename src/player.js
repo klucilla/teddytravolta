@@ -21,10 +21,12 @@ const FALHAS_PARA_DESISTIR = 3;
 /**
  * Duração do áudio em segundos via ffprobe; null se não conseguiu ler o arquivo, undefined se estourou o prazo.
  * Usada para manter a cena de comemoração no ar enquanto o Teddy "fala".
+ * @param {string} file
+ * @param {(cmd: string, args: string[]) => any} [criarProcesso] só para testes
  */
-export function audioDurationSeconds(file) {
+export function audioDurationSeconds(file, criarProcesso = spawn) {
   return new Promise((resolve) => {
-    const p = spawn('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
+    const p = criarProcesso('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
     // Prazo estourado devolve undefined (não sei), não null (não consegui ler): um ffprobe
     // lento não pode fazer um arquivo de voz bom ser tratado como corrompido e apagado.
     let estourou = false;
@@ -38,7 +40,9 @@ export function audioDurationSeconds(file) {
       clearTimeout(watchdog);
       resolve(null);
     });
-    p.on('exit', (code) => {
+    // 'close' e não 'exit': o processo pode terminar antes de o Node entregar o texto da
+    // saída. Aí a duração vinha vazia e a fila apagava um áudio bom como se fosse corrompido.
+    p.on('close', (code) => {
       clearTimeout(watchdog);
       if (estourou) return resolve(undefined);
       const dur = parseFloat(out.trim());

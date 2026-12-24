@@ -7,6 +7,7 @@ import { config, log } from './config.js';
 import { iniciarSimulador } from './simulador.js';
 import {
   OPCOES_CONEXAO,
+  PRAZO_ASSINATURA_MS,
   criarConexaoReal,
   erroDeConfiguracao,
   idDe,
@@ -22,6 +23,7 @@ import {
 // Compatibilidade: quem importava a normalização de tiktok.js continua funcionando
 export {
   OPCOES_CONEXAO,
+  PRAZO_ASSINATURA_MS,
   criarConexaoReal,
   erroDeConfiguracao,
   idDe,
@@ -42,16 +44,31 @@ const LIKES_JANELA_MS = 5 * 60 * 1000;
 const RECONEXAO_INICIAL_MS = 10000;
 const RECONEXAO_MAX_MS = 60000;
 
+// Prazo total de uma tentativa de conexão. A biblioteca faz vários pedidos em sequência e não
+// limita o conjunto: um servidor que aceitasse e não respondesse calava o Teddy até o fim.
+const PRAZO_CONEXAO_MS = 45000;
+
+// Fecha e esquece uma conexão, sem deixar erro escapar (nem síncrono, nem promessa solta).
+function descartarConexao(conexao) {
+  conexao.removeAllListeners?.();
+  Promise.resolve()
+    .then(() => conexao.disconnect?.())
+    .catch(() => {});
+}
+
 export class TikTokSource extends EventEmitter {
   /**
-   * @param {{ criarConexao?: (usuario: string) => any }} [opcoes]
+   * @param {{ criarConexao?: (usuario: string) => any, prazoConexaoMs?: number }} [opcoes]
    *   criarConexao: só para testes (conexão falsa no lugar da TikTokLiveConnection).
+   *   prazoConexaoMs: tempo máximo de uma tentativa de conexão.
    */
-  constructor({ criarConexao } = {}) {
+  constructor({ criarConexao, prazoConexaoMs = PRAZO_CONEXAO_MS } = {}) {
     super();
     this.connection = null;
     this.simulador = null; // { parar } quando em modo simulador
     this.criarConexao = criarConexao || null;
+    this.prazoConexaoMs = prazoConexaoMs;
+    this.desistirDeConectar = null; // encerra a espera da conexão em andamento (usado no stop)
     this.likeAccumulator = new Map(); // pessoa -> { total, ultimo } (dispara aos LIKES_THRESHOLD por pessoa)
     this.likeEventos = 0;
     this.currentViewers = 0; // espectadores na sala (vem do ROOM_USER)
@@ -92,7 +109,10 @@ export class TikTokSource extends EventEmitter {
       // Live ainda fechada (ou rede instável) não precisa encerrar o programa: espera abrir.
       // Só erro de configuração (usuário vazio ou inválido) continua fatal.
       if (!config.tiktokWaitForLive || erroDeConfiguracao(e)) throw e;
-      log('tiktok', `a live de @${config.tiktokUsername} ainda não está no ar (${e.message}). Vou tentar de novo até ela abrir.`);
+      // Sem resposta não é o mesmo que live fechada: dizer "não está no ar" mandaria o
+      // operador procurar o problema no lugar errado.
+      const situacao = e.semResposta ? 'não respondeu' : 'ainda não está no ar';
+      log('tiktok', `a live de @${config.tiktokUsername} ${situacao} (${e.message}). Vou tentar de novo até conectar.`);
       this.#agendarReconexao();
     }
   }
@@ -102,10 +122,9 @@ export class TikTokSource extends EventEmitter {
     this.simulador?.parar();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
-    if (this.connection) {
-      this.connection.removeAllListeners?.();
-      Promise.resolve(this.connection.disconnect?.()).catch(() => {});
-    }
+    if (this.connection) descartarConexao(this.connection);
+    this.connection = null;
+    this.desistirDeConectar?.();
   }
 
   // ---------- Modo simulador ----------
@@ -218,18 +237,46 @@ export class TikTokSource extends EventEmitter {
     }
   }
 
+  // connect() com prazo. Devolve o estado da conexão, ou null se o stop() encerrou a espera.
+  // Desistir não aborta o connect() da biblioteca: se ele completar depois, abre o WebSocket
+  // assim mesmo. Por isso a conexão abandonada é fechada de novo quando ele termina.
+  async #conectarComPrazo(conexao) {
+    let desistiu = false;
+    const conectando = (async () => conexao.connect())();
+    conectando.then(() => desistiu && descartarConexao(conexao)).catch(() => {});
+    let timer;
+    const prazo = new Promise((resolve, reject) => {
+      this.desistirDeConectar = () => {
+        desistiu = true;
+        resolve(null);
+      };
+      timer = setTimeout(() => {
+        desistiu = true;
+        const e = new Error(`o TikTok não respondeu em ${Math.round(this.prazoConexaoMs / 1000)}s`);
+        reject(Object.assign(e, { semResposta: true }));
+      }, this.prazoConexaoMs);
+    });
+    try {
+      return await Promise.race([conectando, prazo]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async #connectLive({ reconexao = false } = {}) {
     if (!config.tiktokUsername) {
       throw new Error('TIKTOK_USERNAME não definido no .env (ou use SIMULATOR=true)');
     }
     const { WebcastEvent, ControlEvent } = await import('tiktok-live-connector');
     const geracao = ++this.geracao;
-    // A conexão anterior (se houver) não pode mais disparar nada
-    if (this.connection) this.connection.removeAllListeners?.();
-    this.connection = this.criarConexao
+    const conexao = this.criarConexao
       ? this.criarConexao(config.tiktokUsername)
       : await criarConexaoReal(config.tiktokUsername);
-    const conexao = this.connection;
+    if (this.stopped) return; // o stop() veio enquanto a biblioteca carregava
+    // A conexão anterior (se houver) não pode mais disparar nada, nem continuar tentando
+    this.desistirDeConectar?.();
+    if (this.connection) descartarConexao(this.connection);
+    this.connection = conexao;
     this.segurando = [];
 
     this.#ouvir(WebcastEvent.GIFT, 'gift', (data) => {
@@ -265,16 +312,20 @@ export class TikTokSource extends EventEmitter {
 
     let state;
     try {
-      state = await conexao.connect();
+      state = await this.#conectarComPrazo(conexao);
     } catch (e) {
-      if (conexao === this.connection) this.segurando = null; // o lote de uma conexão falha não vale
+      // Falhou, mas já há uma tentativa mais nova: repassar o erro agendaria uma reconexão
+      // por cima dela e derrubaria a conexão boa.
+      if (geracao !== this.geracao) return;
+      descartarConexao(conexao);
+      this.connection = null;
+      this.segurando = null; // o lote de uma conexão falha não vale
       throw e;
     }
     // Uma conexão que terminou depois do stop() (ou de outra tentativa mais nova) não pode
     // "ressuscitar" o bot: antes ela emitia connected mesmo com o programa encerrando.
     if (this.stopped || geracao !== this.geracao) {
-      conexao.removeAllListeners?.();
-      Promise.resolve(conexao.disconnect?.()).catch(() => {});
+      if (state) descartarConexao(conexao);
       return;
     }
     this.reconnectAttempt = 0;

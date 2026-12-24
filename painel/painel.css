@@ -58,10 +58,14 @@ button {
 }
 button:hover:not(:disabled) { filter: brightness(1.12); }
 button:disabled { opacity: .45; cursor: not-allowed; }
+button:focus-visible { outline: 3px solid var(--ciano); outline-offset: 3px; }
 button.perigo { background: var(--perigo); width: 100%; }
 .retorno { min-height: 22px; margin: 12px 0 0; color: var(--ciano); }
+.retorno.ruim { color: var(--alerta); }
 .lista { margin: 0; padding-left: 22px; }
 .lista li { margin: 3px 0; }
 .compacta { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .nota { margin: 6px 0; color: var(--fraco); font-size: 14px; }
 .aviso { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255, 107, 138, .18); color: var(--perigo); }
+/* Sem contato com o Teddy: o que está na tela é antigo */
+.desatualizado main { opacity: .5; filter: grayscale(.8); }

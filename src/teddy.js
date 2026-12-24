@@ -20,8 +20,24 @@ const obsAusente = {
   connect: async () => {},
   celebrate: async () => {},
   showTemporary: async () => {},
+  recarregarOverlay: async () => 0,
   stop: async () => {},
 };
+
+/**
+ * OBS aberto antes do Teddy deixa o overlay em branco: sem nenhum overlay conectado, manda o OBS
+ * recarregar a fonte. Para depois de algumas tentativas, para não insistir com quem não usa o
+ * overlay no OBS.
+ * @param {{ overlay: { clientes: number }, obs: { connected: boolean, recarregarOverlay: () => Promise<number> }, maximo?: number }} pecas
+ */
+export function criarRecargaDoOverlay({ overlay, obs, maximo = 3 }) {
+  let recargas = 0;
+  return async () => {
+    if (overlay.clientes > 0 || recargas >= maximo || !obs.connected) return;
+    recargas++;
+    if ((await obs.recarregarOverlay()) > 0) log('obs', 'overlay sem conexão: recarreguei a fonte Navegador no OBS');
+  };
+}
 
 /**
  * @param {{
@@ -56,6 +72,7 @@ export async function iniciarTeddy({ criarConexao, semObs = false, aquecer = tru
   orq.ligarTikTok(tiktok);
 
   const intervalos = [setInterval(() => orq.tickOverlay(), 20000)]; // o encerramento limpa todos
+  intervalos.push(setInterval(criarRecargaDoOverlay({ overlay, obs }), 5000));
   const extras = await ligarExtras({ orq, sessao, tiktok, obs, overlay, intervalos, modoEnsaio });
   if (!extras.diretorAtivo && config.challenge.everyMin > 0) {
     intervalos.push(setInterval(() => orq.tickDesafio(), config.challenge.everyMin * 60 * 1000));

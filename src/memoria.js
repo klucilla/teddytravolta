@@ -261,7 +261,9 @@ export class Memoria extends EventEmitter {
   tratarComando(c) {
     const acao = comandoDeMemoria(c.text);
     if (!acao) return null;
-    if (this.degradada) return { acao, recusado: 'memória em modo degradado' };
+    // !esquecer é sempre tentado: um erro de gravação passageiro (disco cheio, banco ocupado)
+    // não pode fazer o Teddy ignorar pedidos de exclusão até o fim da live.
+    if (this.degradada && acao !== 'esquecer') return { acao, recusado: 'memória em modo degradado' };
     if (!c.idNum) return { acao, recusado: 'sem id numérico do TikTok' };
     if (!this.sala) return { acao, recusado: 'fora de uma live real confirmada' };
     const t = instanteDoComando(c.criadoEm, { agora: this.agora(), inicio: this.inicio });
@@ -292,6 +294,8 @@ export class Memoria extends EventEmitter {
         if (Number(r.changes) > 0) this.total--;
         this.cache.set(chave, null);
         this.pendentes.delete(chave);
+        if (this.degradada) this.log('memoria', 'o banco voltou a gravar: memória normal de novo');
+        this.degradada = false;
         resultado = 'esqueceu';
       }
       this.ultimosComandos.set(chave, { t, msgId, acao });

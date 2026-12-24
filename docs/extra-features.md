@@ -183,9 +183,10 @@ Two of the same kind within 20 s count as one. Highlights store no names.
 3. If you forget to record, the console warns you, and the panel counts the highlight as
    "lost".
 
-The command finds the right recording from the **file's creation date**. If you copied or
-converted the video afterwards (the new file has a different date), point to the
-highlights by hand with `--destaques`.
+The command finds the recording from the **time of the video**, including files OBS converts
+when you stop recording. Pausing the recording is fine. It shows how many highlights were left
+out and why. If any of them belongs to this video, point to the file with `--destaques`: every
+highlight of that recording is used.
 
 Tip: if you record in **Hybrid MP4** (OBS 30.2+, Settings → Output → Recording → Format), the
 highlights also become **chapters** inside the video file itself.
@@ -196,7 +197,7 @@ highlights also become **chapters** inside the video file itself.
 npm run cortes -- "C:\Videos\2026-12-20 21-00-00.mp4"
 ```
 
-The command finds that recording's highlights from the file's timestamp and cuts 15 s before
+The command finds that recording's highlights and cuts 15 s before
 and 12 s after each one. Nearby moments become one clip. The clips go to a folder next to the
 recording, with a `legendas.txt` holding a suggested title and hashtags.
 
@@ -225,8 +226,10 @@ npm run ensaio -- ensaios/desafio.json --seco      # no voice, no AI: fast and o
 `--velocidade 2` speeds the script up. Sample scripts live in `ensaios/`. Copy one and make
 your own. Available steps (`tipo` field): `presente` (gift), `comentario` (comment), `likes`,
 `follow`, `share`, `entrada` (join), `espectadores` (viewers), `queda` (drop), `nova_sala`
-(new room), `aguardar_conexao` (wait for connection), `voz_fora` (voice down), `desafio`
-(challenge) and `ocioso` (idle).
+(new room), `aguardar_conexao` (wait for connection),
+`aguardar_anuncio` (wait until Teddy announces the type in `de`), `voz_fora` (voice down), `desafio`
+(challenge) and `ocioso` (idle). In a rehearsal only the script is in charge: Teddy doesn't
+strike up conversation or launch challenges on his own, and the `ocioso` step speaks on time.
 
 **Recommended before every live:** one rehearsal with real voice and OBS (`npm run ensaio --
 ensaios/abertura.json`) to check audio, scenes and overlay.

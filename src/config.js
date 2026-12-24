@@ -1,7 +1,11 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+// Nos testes automáticos valem os padrões: com o .env de quem roda, o resultado mudava de uma
+// máquina para outra, e um teste poderia usar a senha e os endereços de verdade.
+if (!process.env.NODE_TEST_CONTEXT) dotenv.config();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -188,6 +192,9 @@ export const config = {
     host: process.env.LLM_HOST || 'http://localhost:11434',
     model: process.env.LLM_MODEL || 'qwen2.5:7b-instruct',
     timeoutMs: inteiro(process.env.LLM_TIMEOUT_MS, 8000, { min: 500, max: 120000 }),
+    // Contexto do modelo, em tokens. Os pedidos do Teddy cabem folgados em 2048; o padrão do
+    // Ollama reservava 64 mil para o qwen3.5 e tomava 2 GB a mais da placa que o OBS usa.
+    numCtx: inteiro(process.env.LLM_NUM_CTX, 2048, { min: 1024, max: 131072 }),
     // Usar a IA para gerar as frases de agradecimento (com fallback nas listas fixas)
     phrases: bool(process.env.LLM_PHRASES, true),
     // Teddy responder comentários do chat por voz

@@ -1,7 +1,9 @@
 // Frases do Teddy e montagem do anúncio de cada evento (texto, card e durações-base).
 // Puro: não toca áudio, não chama a IA. A fila (queue.js) troca a frase pela da IA quando houver.
 import { config, log } from './config.js';
+import { controleIA, iaDisponivel } from './llm.js';
 import { prepararComentario, textoBloqueado } from './moderation.js';
+import { sortear } from './sorteio.js';
 import { sanitizeName } from './tts.js';
 
 const SHORT_PHRASES = [
@@ -46,13 +48,29 @@ const WELCOME_PHRASES = [
 ];
 
 // Frases de engajamento no ocioso (fallback da IA): puxam interação do chat.
+// `se`: a frase promete algo, então só vale com o recurso ligado. Elas saem justamente quando
+// a IA está fora, e o Teddy dizia "eu respondo na hora" para depois ignorar o chat.
 const IDLE_PHRASES = [
-  'Manda um oi no chat que eu respondo na hora!',
-  'De onde vocês tão assistindo? Comenta aí!',
-  'Quem tá curtindo o baile? Deixa um like!',
-  'Comenta alguma coisa que eu converso com você!',
-  'Bora animar essa pista! Manda uma rosa pro Teddy!',
-  'Tá afim de ver o moonwalk? Capricha nos likes!',
+  { texto: 'De onde vocês tão assistindo? Comenta aí!' },
+  { texto: 'Quem tá curtindo o baile? Deixa um like!' },
+  { texto: 'Bora animar essa pista! Manda uma rosa pro Teddy!' },
+  { texto: 'Chama a galera pra pista! Compartilha a live que hoje tem baile!' },
+  { texto: 'Manda um oi no chat que eu respondo na hora!', se: respondeChat },
+  { texto: 'Comenta alguma coisa que eu converso com você!', se: respondeChat },
+  { texto: 'Tá afim de ver o moonwalk? Capricha nos likes!', se: () => config.thankLikes },
+];
+
+/** O Teddy está respondendo comentários agora? (a fala e o banner do overlay só prometem se sim) */
+export function respondeChat() {
+  return config.llm.comments && iaDisponivel() && !controleIA.chatSuspenso;
+}
+
+const MILESTONE_PHRASES = [
+  'Uhul! Já somos {total} na pista! Bora animar esse baile!',
+  '{total} pessoas no baile! Aumenta o brilho desse globo!',
+  'Olha isso: {total} na pista! O Teddy tá emocionado!',
+  'A pista tá enchendo! Já são {total} com a gente!',
+  '{total} na festa! Hoje ninguém fica parado!',
 ];
 
 // Boas-vindas coletivas (diretor automático): para quem chegou em rajada, sem nomes.
@@ -90,7 +108,7 @@ export function tituloDaPista(vezes) {
 /** Tipos de fala pessoal: sem IA, sem cache de voz, sem nome nem frase no log. */
 export const TIPOS_PRIVADOS = new Set(['retorno', 'memoria']);
 
-const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const pick = sortear;
 
 // Preenche {nome} e {presente}. A função de troca evita que um "$&" no texto vire padrão
 // especial do String.replace.
@@ -223,7 +241,7 @@ export function buildAnnouncement(event) {
       type: 'milestone',
       big: false,
       count: event.count,
-      phrase: `Uhul! Já somos ${event.count} na pista! Bora animar esse baile!`,
+      phrase: preencher(pick(MILESTONE_PHRASES), { total: event.count }),
       celebrationSeconds: 5, // cena de comemoração
       overlaySeconds: 6,
     };
@@ -233,7 +251,7 @@ export function buildAnnouncement(event) {
     return {
       type: 'idle',
       big: false,
-      phrase: pick(IDLE_PHRASES), // pode ser trocada pela IA em #process
+      phrase: pick(IDLE_PHRASES, (f) => !f.se || f.se()).texto, // pode ser trocada pela IA em #process
       celebrationSeconds: 0,
       talkSeconds: 3, // cena "fala" (urso puxando papo)
       overlaySeconds: 0, // sem card; é só o Teddy falando

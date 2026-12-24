@@ -55,9 +55,15 @@ export const OPCOES_CONEXAO = Object.freeze({
   enableExtendedGiftInfo: false,
 });
 
+// O pedido ao servidor de assinatura é o único da biblioteca sem prazo. Com este, o pedido
+// parado morre de verdade em vez de ficar aberto depois que o Teddy desiste dele.
+export const PRAZO_ASSINATURA_MS = 20000;
+
 /** Cria a conexão real com a biblioteca (não conecta; só monta o objeto). */
 export async function criarConexaoReal(usuario) {
-  const { TikTokLiveConnection } = await import('tiktok-live-connector');
+  const { TikTokLiveConnection, SignConfig } = await import('tiktok-live-connector');
+  // Antes de criar a conexão: a biblioteca copia estas opções uma vez só, na primeira
+  SignConfig.baseOptions = { ...SignConfig.baseOptions, timeout: PRAZO_ASSINATURA_MS };
   return new TikTokLiveConnection(usuario, { ...OPCOES_CONEXAO });
 }
 

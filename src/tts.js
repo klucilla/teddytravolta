@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { AUDIO_CACHE_DIR, config, log } from './config.js';
-import { textoBloqueado } from './moderation.js';
+import { apelidoBloqueado } from './moderation.js';
 
 // Emoji "de verdade": pictogramas, bandeiras, tons de pele e os conectores de sequência
 // (ZWJ, seletor de variação, keycap). Não usar \p{Emoji_Component}: ele inclui os dígitos
@@ -25,6 +25,9 @@ const TTS_TIMEOUT_MS = 15000;
 // fica em pausa por 60s (o cache continua funcionando normalmente nesse tempo).
 const FALHAS_PARA_PAUSAR = 2;
 const PAUSA_TTS_MS = 60000;
+// Serviço lento, que derruba o pedido em vez de segurar a fila: pausa curta. Com 60s, uma hora
+// de lentidão deixava quase todo agradecimento com a fala de reserva, sem o nome.
+const PAUSA_TTS_CURTA_MS = 20000;
 let falhasSeguidasTts = 0;
 let ttsPausadoAte = 0;
 
@@ -44,10 +47,12 @@ export const disjuntorTts = {
   sucesso() {
     falhasSeguidasTts = 0;
   },
-  falha() {
+  /** @param {{ semResposta?: boolean }} [erro] semResposta: segurou a fila até o prazo */
+  falha(erro = { semResposta: true }) {
     if (++falhasSeguidasTts >= FALHAS_PARA_PAUSAR) {
-      ttsPausadoAte = Date.now() + PAUSA_TTS_MS;
-      log('tts', `Edge TTS falhou ${falhasSeguidasTts} vezes seguidas: voz pela rede em pausa por ${PAUSA_TTS_MS / 1000}s (o cache continua valendo)`);
+      const pausaMs = erro.semResposta ? PAUSA_TTS_MS : PAUSA_TTS_CURTA_MS;
+      ttsPausadoAte = Date.now() + pausaMs;
+      log('tts', `Edge TTS falhou ${falhasSeguidasTts} vezes seguidas: voz pela rede em pausa por ${pausaMs / 1000}s (o cache continua valendo)`);
     }
   },
   /** Força a pausa (estúdio de ensaio: simula o Edge TTS fora do ar). */
@@ -87,9 +92,12 @@ export function sanitizeName(raw) {
   if (!raw) return 'amigo';
   // Modera o apelido ORIGINAL antes de limpar: a limpeza tira pontuação e símbolos, e o
   // filtro usa justamente eles para pegar disfarces como "p.o.r.r.a" e links.
-  if (textoBloqueado(String(raw))) return 'amigo';
+  if (apelidoBloqueado(String(raw))) return 'amigo';
   const clean = String(raw)
     .normalize('NFKC') // letras "estilizadas" (𝓛𝓾𝓷𝓪) viram letras comuns, que o TTS lê
+    // Invisível some em vez de virar espaço: "Lu<zero width>na" era lido "Lu na", e o "nome em
+    // branco" (U+3164, que o Unicode conta como letra) passava e a frase saía sem nome.
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
     .replace(URL_RE, ' ')
     .replace(EMOJI_RE, ' ')
     .replace(/[^\p{L}\p{N} ]/gu, ' ')
@@ -98,7 +106,7 @@ export function sanitizeName(raw) {
     .trim();
   // Corta por caractere, não por unidade UTF-16 (slice podia partir uma letra ao meio)
   const curto = Array.from(clean).slice(0, 40).join('').trim();
-  if (!curto || /^user$/i.test(curto) || textoBloqueado(curto)) return 'amigo';
+  if (!curto || /^user$/i.test(curto) || apelidoBloqueado(curto)) return 'amigo';
   return curto;
 }
 
@@ -272,16 +280,36 @@ export async function cleanupOldCache(maxAgeDays = 14) {
 async function synthBuffer(text, prosody = {}) {
   disjuntorTts.verificar();
   try {
-    const buffer = await synthBufferRede(text, prosody);
+    const buffer = await synthBufferComRepeticao(text, prosody);
     disjuntorTts.sucesso();
     return buffer;
   } catch (e) {
-    disjuntorTts.falha();
+    disjuntorTts.falha(e);
     throw e;
   }
 }
 
-async function synthBufferRede(text, prosody = {}) {
+// O serviço derruba o pedido quando a voz demora uns 2,5 s para começar, o que acontece em
+// horas de lentidão (medido em 24/12/2026: 4 de cada 5 pedidos com o Antonio). Insistir costuma
+// resolver; sem isso, o agradecimento saía com a fala de reserva, sem o nome da pessoa. O
+// limite de tempo existe para a fila não esperar demais por uma fala só.
+const TENTATIVAS_VOZ = 3;
+const LIMITE_PARA_INSISTIR_MS = 7000;
+
+async function synthBufferComRepeticao(text, prosody) {
+  const inicio = Date.now();
+  for (let tentativa = 1; ; tentativa++) {
+    try {
+      // As tentativas dividem um prazo só: a última não ganha mais 15s
+      return await synthBufferRede(text, prosody, TTS_TIMEOUT_MS - (Date.now() - inicio));
+    } catch (e) {
+      if (tentativa >= TENTATIVAS_VOZ || Date.now() - inicio > LIMITE_PARA_INSISTIR_MS) throw e;
+      log('tts', `o serviço de voz falhou (${e.message.split(' (')[0]}); tentativa ${tentativa + 1} de ${TENTATIVAS_VOZ}`);
+    }
+  }
+}
+
+async function synthBufferRede(text, prosody, prazoMs) {
   const tts = new MsEdgeTTS();
   let timer;
   try {
@@ -295,8 +323,8 @@ async function synthBufferRede(text, prosody = {}) {
     trabalho.catch(() => {}); // se o timeout vencer, o erro tardio não vira rejeição solta
     const limite = new Promise((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error(`Edge TTS não respondeu em ${TTS_TIMEOUT_MS / 1000}s`)),
-        TTS_TIMEOUT_MS
+        () => reject(Object.assign(new Error(`Edge TTS não respondeu em ${TTS_TIMEOUT_MS / 1000}s`), { semResposta: true })),
+        prazoMs
       );
     });
     const buffer = await Promise.race([trabalho, limite]);

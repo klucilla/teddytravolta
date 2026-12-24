@@ -13,12 +13,13 @@ import { SessaoLive } from '../src/sessao.js';
 let painel;
 let orq;
 let host;
+let avisosAoOverlay = 0;
 const obs = { connected: true, modoManual: false, celebrate() {}, showTemporary() {}, proximaDanca: async () => true };
 
 before(async () => {
   Object.assign(config.painel, { enabled: true, port: 0, token: '' });
   const sessao = new SessaoLive();
-  const overlay = { broadcast() {}, atualizarConfig() {}, definirEstado() {} };
+  const overlay = { broadcast() {}, atualizarConfig: () => avisosAoOverlay++, definirEstado() {} };
   orq = criarOrquestracao({
     sessao,
     overlay,
@@ -31,7 +32,7 @@ before(async () => {
   const tiktok = new EventEmitter();
   tiktok.currentViewers = 7;
   orq.ligarTikTok(tiktok);
-  painel = await iniciarPainel({ orq, sessao, tiktok, obs });
+  painel = await iniciarPainel({ orq, sessao, tiktok, obs, overlay });
   host = `127.0.0.1:${painel.porta}`;
 });
 
@@ -171,4 +172,54 @@ test('porta ocupada: o painel desliga sozinho, sem derrubar nada', async () => {
   } finally {
     config.painel.port = antes;
   }
+});
+
+test('silenciar a IA ou suspender o chat atualiza o banner do overlay na hora', async () => {
+  for (const acao of ['silenciar_ia', 'reativar_ia', 'suspender_chat', 'retomar_chat']) {
+    const antes = avisosAoOverlay;
+    await comando(acao);
+    assert.equal(avisosAoOverlay, antes + 1, acao);
+  }
+});
+
+test('comando que não teve efeito vem marcado (a página não mostra como sucesso)', async () => {
+  const r = await comando('retomar'); // nada estava pausado
+  assert.equal(r.json.ok, true);
+  assert.equal(r.json.feito, false);
+  assert.equal((await comando('pausar')).json.feito, true);
+  assert.equal((await comando('retomar')).json.feito, true);
+});
+
+test('corpo que não é JSON válido responde em JSON, sem detalhes internos', async () => {
+  const r = await pedir('/api/comando', {
+    metodo: 'POST',
+    corpo: '{"acao":',
+    cabecalhos: { ...auth(), origin: `http://${host}`, 'content-type': 'application/json' },
+  });
+  assert.equal(r.status, 400);
+  assert.equal(r.json?.ok, false);
+  assert.doesNotMatch(r.texto, /node_modules|at .*\.js/);
+});
+
+test('descarte sem pessoa (meta, desafio) não inventa o nome "amigo"', async () => {
+  orq.eventos.emit('descarte', { tipo: 'meta', dados: { type: 'meta' } });
+  orq.eventos.emit('descarte', { tipo: 'join', dados: { type: 'join', user: 'Ana' } });
+  const { json } = await pedir('/api/estado', { cabecalhos: auth() });
+  assert.deepEqual(json.descartesRecentes.slice(0, 2).map((d) => [d.tipo, d.quem]), [['join', 'Ana'], ['meta', '']]);
+});
+
+test('encerrar não espera uma aba com a conexão aberta e parada (Ctrl+C na hora)', async () => {
+  const outro = await iniciarPainel({ orq, sessao: new SessaoLive(), tiktok: new EventEmitter(), obs });
+  const aba = net.connect(outro.porta, '127.0.0.1');
+  aba.on('error', () => {});
+  await new Promise((r) => aba.on('connect', r));
+  await new Promise((r) => setTimeout(r, 50));
+  let prazo;
+  const resultado = await Promise.race([
+    outro.parar().then(() => 'parou'),
+    new Promise((r) => (prazo = setTimeout(() => r('preso'), 1500))),
+  ]);
+  clearTimeout(prazo);
+  aba.destroy();
+  assert.equal(resultado, 'parou');
 });

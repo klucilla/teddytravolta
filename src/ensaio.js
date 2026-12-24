@@ -10,7 +10,7 @@
 //   --velocidade 2   acelera o roteiro (o modo --seco também acelera as falas)
 //
 // Passos do roteiro (campo "tipo"): presente, comentario, likes, follow, share, entrada,
-// espectadores, queda, nova_sala, aguardar_conexao, voz_fora, desafio, ocioso.
+// espectadores, queda, nova_sala, aguardar_conexao, aguardar_anuncio, voz_fora, desafio, ocioso.
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -125,11 +125,22 @@ export async function executarEnsaio(roteiro, { mudo = false, semObs = false, se
   const passos = [...(roteiro.eventos || [])].sort((a, b) => (a.t || 0) - (b.t || 0));
   let sala = roteiro.sala || 'ensaio';
 
-  // Ensaio é sempre "live real" com usuário fictício: o roteiro substitui a biblioteca
-  const antes = { simulador: config.simulator, usuario: config.tiktokUsername, mudo: config.audioMudo };
-  config.simulator = false;
-  config.tiktokUsername = config.tiktokUsername || 'ensaio';
-  config.audioMudo = mudo || seco;
+  // Ensaio é sempre "live real" com usuário fictício: o roteiro substitui a biblioteca.
+  // Os timers fixos de ocioso e desafio ficam de fora: quem dita o ritmo é o roteiro.
+  const antes = {
+    simulator: config.simulator,
+    tiktokUsername: config.tiktokUsername,
+    audioMudo: config.audioMudo,
+    idlePromptSeconds: config.idlePromptSeconds,
+    challenge: config.challenge,
+  };
+  Object.assign(config, {
+    simulator: false,
+    tiktokUsername: config.tiktokUsername || 'ensaio',
+    audioMudo: mudo || seco,
+    idlePromptSeconds: 0,
+    challenge: { ...config.challenge, everyMin: 0 },
+  });
 
   let conexao = null;
   let conectada = false; // durante uma queda, os eventos não chegam (como na live real)
@@ -153,18 +164,26 @@ export async function executarEnsaio(roteiro, { mudo = false, semObs = false, se
           if (a.type === 'comment') a.phrase = `(resposta da IA ao comentário de ${a.nome})`;
           return { announcement: a, audioFiles: [], duracoes: [] };
         },
-        _tocar: (a) => new Promise((r) => setTimeout(r, (Math.min(a.overlaySeconds || 3, 6) * 1000) / v)),
+        _tocar: (a, _arquivos, _duracoes, signal) =>
+          new Promise((r) => {
+            const t = setTimeout(r, (Math.min(a.overlaySeconds || 3, 6) * 1000) / v);
+            signal?.addEventListener('abort', () => (clearTimeout(t), r(undefined)), { once: true }); // interrompido no painel
+          }),
       }
     : undefined;
 
-  const inicio = Date.now();
+  let inicio = Date.now();
   const relogio = () => ((Date.now() - inicio) / 1000) * v; // segundos do roteiro
   const anuncios = [];
   const eventos = {};
   const descartes = [];
 
   log('ensaio', `▶ roteiro "${roteiro.nome || 'sem nome'}" (${passos.length} passos${v !== 1 ? `, ${v}x` : ''}${seco ? ', seco' : mudo ? ', mudo' : ''})`);
-  const teddy = await iniciarTeddy({ criarConexao, semObs: semObs || seco, aquecer: !seco, opcoesFila, modoEnsaio: true });
+  const teddy = await iniciarTeddy({ criarConexao, semObs: semObs || seco, aquecer: !seco, opcoesFila, modoEnsaio: true }).catch((e) => {
+    Object.assign(config, antes); // não subiu (porta do overlay ocupada, por exemplo)
+    throw e;
+  });
+  inicio = Date.now(); // o roteiro conta a partir do Teddy pronto, não do tempo que ele levou para iniciar
   teddy.orq.eventos.on('anuncio', (a) =>
     anuncios.push({ t: relogio(), tipo: a.type, nome: a.nome || a.trigger || '', frase: a.phrase })
   );
@@ -198,10 +217,13 @@ export async function executarEnsaio(roteiro, { mudo = false, semObs = false, se
           disjuntorTts.forcarPausa((passo.segundos || 60) * 1000);
           break;
         case 'desafio':
-          teddy.orq.tickDesafio(passo.gatilho ? () => ({ trigger: passo.gatilho, anuncio: `Desafio! Manda só ${passo.gatilho} no chat!` }) : undefined);
+          if (!teddy.orq.tickDesafio(passo.gatilho ? () => ({ trigger: passo.gatilho, anuncio: `Desafio! Manda só ${passo.gatilho} no chat!` }) : undefined)) {
+            log('ensaio', '✖ desafio não lançado: precisa da live no ar, da fila vazia e de nenhum outro valendo');
+          }
           break;
         case 'ocioso':
-          teddy.orq.tickOcioso();
+          // Direto na fila: o tickOcioso só falaria depois de IDLE_PROMPT_SECONDS de silêncio
+          teddy.orq.enfileirar({ type: 'idle' });
           break;
         case 'aguardar_conexao': {
           // A reconexão real leva ~10s (não acelera com o roteiro): segura até a live voltar
@@ -210,12 +232,21 @@ export async function executarEnsaio(roteiro, { mudo = false, semObs = false, se
           log('ensaio', conectada ? '✔ live reconectada' : '✖ a live não reconectou em 60s');
           break;
         }
+        case 'aguardar_anuncio': {
+          // Segura até o Teddy anunciar: a janela do desafio só abre nessa hora, e a voz pode demorar
+          const ate = Date.now() + 60000;
+          const saiu = () => anuncios.some((a) => a.tipo === passo.de);
+          while (!saiu() && Date.now() < ate) await espera(50 / v);
+          if (!saiu()) log('ensaio', `✖ o anúncio "${passo.de}" não saiu em 60s`);
+          break;
+        }
         default:
           log('ensaio', `passo desconhecido ignorado: ${passo.tipo}`);
       }
     }
     // Espera a fila esvaziar (ou o limite do roteiro)
-    const limite = Date.now() + ((roteiro.fim_apos ?? 60) * 1000) / v;
+    // Acelerado, o limite do roteiro vira milissegundos: 5 s é o mínimo para uma máquina lenta
+    const limite = Date.now() + Math.max(((roteiro.fim_apos ?? 60) * 1000) / v, 5000);
     let calmo = 0;
     while (Date.now() < limite && calmo < 3) {
       await espera(500 / v);
@@ -223,7 +254,7 @@ export async function executarEnsaio(roteiro, { mudo = false, semObs = false, se
     }
   } finally {
     await teddy.parar();
-    Object.assign(config, { simulator: antes.simulador, tiktokUsername: antes.usuario, audioMudo: antes.mudo });
+    Object.assign(config, antes);
   }
 
   const verificacoes = conferir(roteiro.esperado, anuncios);
@@ -255,10 +286,23 @@ export async function executarEnsaio(roteiro, { mudo = false, semObs = false, se
   return { nome: roteiro.nome, anuncios, eventos, descartes, perdidos, verificacoes, ok, texto };
 }
 
+/** Lê a linha de comando. O número de --velocidade não pode ser confundido com o roteiro. */
+export function lerArgumentos(args) {
+  const iv = args.indexOf('--velocidade');
+  return {
+    arquivo: args.find((a, i) => !a.startsWith('--') && (iv < 0 || i !== iv + 1)),
+    opcoes: {
+      mudo: args.includes('--mudo'),
+      semObs: args.includes('--sem-obs'),
+      seco: args.includes('--seco'),
+      velocidade: iv >= 0 ? Number(args[iv + 1]) || 1 : 1,
+    },
+  };
+}
+
 // Execução direta: npm run ensaio -- <roteiro.json> [--mudo] [--sem-obs] [--seco] [--velocidade N]
 if (process.argv[1] && /ensaio\.js$/.test(process.argv[1].replace(/\\/g, '/'))) {
-  const args = process.argv.slice(2);
-  const arquivo = args.find((a) => !a.startsWith('--'));
+  const { arquivo, opcoes } = lerArgumentos(process.argv.slice(2));
   if (!arquivo) {
     const pasta = path.resolve('ensaios');
     const lista = fs.existsSync(pasta) ? fs.readdirSync(pasta).filter((f) => f.endsWith('.json')) : [];
@@ -266,14 +310,8 @@ if (process.argv[1] && /ensaio\.js$/.test(process.argv[1].replace(/\\/g, '/'))) 
     if (lista.length) console.log(`Roteiros disponíveis: ${lista.join(', ')}`);
     process.exit(2);
   }
-  const iv = args.indexOf('--velocidade');
   const roteiro = JSON.parse(fs.readFileSync(path.resolve(arquivo), 'utf8'));
-  const relatorio = await executarEnsaio(roteiro, {
-    mudo: args.includes('--mudo'),
-    semObs: args.includes('--sem-obs'),
-    seco: args.includes('--seco'),
-    velocidade: iv >= 0 ? Number(args[iv + 1]) || 1 : 1,
-  });
+  const relatorio = await executarEnsaio(roteiro, opcoes);
   console.log('\n' + relatorio.texto);
   process.exit(relatorio.ok ? 0 : 1);
 }

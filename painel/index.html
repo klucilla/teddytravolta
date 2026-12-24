@@ -9,7 +9,7 @@
 <body>
 <header>
   <h1>🕺 Teddy Travolta <span>painel do operador</span></h1>
-  <p id="aviso" class="aviso" hidden></p>
+  <p id="aviso" class="aviso" role="alert" hidden></p>
 </header>
 
 <main>
@@ -29,20 +29,20 @@
     <h2 id="t-falando">Falando agora</h2>
     <p id="falando-quem" class="quem">—</p>
     <p id="falando-frase" class="frase">O Teddy está quieto.</p>
-    <button id="b-interromper" class="perigo" disabled>⏹ Interromper esta fala</button>
+    <button type="button" id="b-interromper" class="perigo" disabled>⏹ Interromper esta fala</button>
   </section>
 
   <section class="cartao" aria-labelledby="t-controles">
     <h2 id="t-controles">Controles</h2>
     <div class="botoes">
-      <button id="b-pausar">⏸ Pausar o Teddy</button>
-      <button id="b-retomar">▶ Retomar</button>
-      <button id="b-silenciar">🤐 Silenciar a IA</button>
-      <button id="b-reativar">🗣 Reativar a IA</button>
-      <button id="b-suspender-chat">💬 Suspender respostas ao chat</button>
-      <button id="b-retomar-chat">💬 Retomar respostas ao chat</button>
-      <button id="b-desafio">⚡ Lançar desafio agora</button>
-      <button id="b-danca">🪩 Próxima dança</button>
+      <button type="button" id="b-pausar">⏸ Pausar o Teddy</button>
+      <button type="button" id="b-retomar">▶ Retomar</button>
+      <button type="button" id="b-silenciar">🤐 Silenciar a IA</button>
+      <button type="button" id="b-reativar">🗣 Reativar a IA</button>
+      <button type="button" id="b-suspender-chat">💬 Suspender respostas ao chat</button>
+      <button type="button" id="b-retomar-chat">💬 Retomar respostas ao chat</button>
+      <button type="button" id="b-desafio">⚡ Lançar desafio agora</button>
+      <button type="button" id="b-danca">🪩 Próxima dança</button>
     </div>
     <p id="retorno" class="retorno" role="status" aria-live="polite"></p>
   </section>

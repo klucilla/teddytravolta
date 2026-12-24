@@ -4,6 +4,7 @@
   "sala": "ensaio-desafio",
   "eventos": [
     { "t": 1, "tipo": "desafio", "gatilho": "TEDDY" },
+    { "t": 2, "tipo": "aguardar_anuncio", "de": "challenge" },
     { "t": 10, "tipo": "comentario", "quem": "DiscoFan42", "texto": "boa noite Teddy" },
     { "t": 11, "tipo": "comentario", "quem": "GiraGlobo", "texto": "TEDDY123" },
     { "t": 12, "tipo": "comentario", "quem": "LunaDaPista", "texto": "TEDDY!!!" },

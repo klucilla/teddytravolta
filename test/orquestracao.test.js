@@ -28,7 +28,8 @@ function montar(cfgExtra = {}) {
   const sessao = new SessaoLive({ agora: relogio, cfg });
   const overlay = { mensagens: [], estado: null };
   overlay.broadcast = (m) => overlay.mensagens.push(m);
-  overlay.atualizarConfig = () => {};
+  overlay.configs = 0;
+  overlay.atualizarConfig = () => overlay.configs++;
   overlay.definirEstado = (fn) => (overlay.estado = fn);
   const obs = { cenas: [] };
   obs.celebrate = (s) => obs.cenas.push(['comemoracao', s]);
@@ -152,4 +153,82 @@ test('outra live zera a meta e manda a barra zerada ao overlay', () => {
   live.tiktok.emit('connected', { mode: 'live', roomId: 'B', novaSala: true, primeira: false });
   assert.deepEqual(live.overlay.mensagens.filter((m) => m.type === 'meta_progress').at(-1).current, 0);
   live.orq.queue.stop();
+});
+
+test('live cai com o desafio ainda em preparo: ele não é anunciado para ninguém nem abre a janela', async () => {
+  const live = montar();
+  live.tiktok.emit('connected', { mode: 'live', roomId: 'A', novaSala: true, primeira: true });
+  assert.equal(live.orq.tickDesafio(() => ({ trigger: 'DISCO', anuncio: 'Comenta DISCO!' })), true);
+  live.tiktok.emit('disconnected'); // antes de o preparo (IA + voz) terminar
+  await escoar();
+  assert.deepEqual(live.anunciados, []);
+  assert.equal(live.sessao.desafioAtivo, null);
+
+  // De volta ao ar, o próximo desafio não fica bloqueado pelo que foi cancelado
+  live.tiktok.emit('connected', { mode: 'live', roomId: 'A', novaSala: false, primeira: false });
+  assert.equal(live.orq.tickDesafio(() => ({ trigger: 'DISCO', anuncio: 'Comenta DISCO!' })), true);
+  await escoar();
+  assert.deepEqual(live.anunciados.map((a) => a.type), ['challenge']);
+  live.orq.queue.stop();
+});
+
+test('live cai com o puxar papo ou as boas-vindas coletivas em preparo: também não saem', async () => {
+  for (const tipo of ['idle', 'coletiva']) {
+    const live = montar();
+    live.tiktok.emit('connected', { mode: 'live', roomId: 'A', novaSala: true, primeira: true });
+    if (tipo === 'idle') {
+      live.avancar(60_000);
+      assert.equal(live.orq.tickOcioso(), true);
+    } else {
+      live.orq.enfileirar({ type: 'coletiva', count: 8 }); // como o diretor faz
+    }
+    live.tiktok.emit('gift', { user: 'Ana', coins: 1, giftName: 'Rosa', valorConhecido: true });
+    live.tiktok.emit('disconnected');
+    await escoar();
+    assert.deepEqual(live.anunciados.map((a) => a.type), ['gift'], `${tipo}: só o agradecimento continua`);
+    live.orq.queue.stop();
+  }
+});
+
+test('desafio vencido ou live caída: o overlay é avisado na hora, sem esperar o próximo ciclo', async () => {
+  for (const acabar of [
+    (t) => t.emit('comment', { user: 'Ana', text: 'DISCO' }),
+    (t) => t.emit('disconnected'),
+  ]) {
+    const { orq, tiktok, overlay, terminarFala } = montar();
+    tiktok.emit('connected', { mode: 'simulator', roomId: 's', novaSala: true, primeira: true });
+    orq.tickDesafio(() => ({ trigger: 'DISCO', anuncio: 'Quem mandar DISCO vence!' }));
+    await escoar();
+    await terminarFala();
+    const antes = overlay.configs;
+    acabar(tiktok);
+    assert.equal(overlay.configs, antes + 1);
+  }
+});
+
+test('interromper o anúncio do desafio fecha o desafio (ninguém vence o que saiu da tela)', async () => {
+  const { orq, tiktok, sessao, anunciados, terminarFala } = montar();
+  tiktok.emit('connected', { mode: 'simulator', roomId: 's', novaSala: true, primeira: true });
+  orq.tickDesafio(() => ({ trigger: 'DISCO', anuncio: 'Quem mandar DISCO vence!' }));
+  await escoar();
+  assert.ok(sessao.desafioParaOverlay());
+  orq.queue.interromper();
+  assert.equal(sessao.desafioParaOverlay(), null);
+  await terminarFala();
+  tiktok.emit('comment', { user: 'Bia', text: 'DISCO' });
+  await escoar();
+  assert.ok(!anunciados.some((a) => a.type === 'challenge_win'));
+});
+
+test('quem fala em se machucar gera aviso ao operador, mesmo com a IA desligada', async () => {
+  const { tiktok } = montar();
+  const linhas = [];
+  const original = console.log;
+  console.log = (...m) => linhas.push(m.join(' '));
+  try {
+    for (const text of ['quero me matar', 'essa dança vai me matar kkk']) tiktok.emit('comment', { user: 'Ana', text });
+  } finally {
+    console.log = original;
+  }
+  assert.equal(linhas.filter((l) => l.includes('188')).length, 1);
 });

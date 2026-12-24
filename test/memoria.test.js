@@ -296,3 +296,46 @@ test('orquestração: retorno fura o 1-a-cada-N; WELCOME_EVERY=0 desliga; esquec
   assert.equal(sem.orq.queue.size, 0);
   sem.orq.queue.stop();
 });
+
+test('orquestração: !esquecer cancela a saudação em preparo e a confirmação de !lembrar pendente', async () => {
+  const preparos = [];
+  const falas = [];
+  const sessao = new SessaoLive({ cfg: { ...config, welcomeEvery: 1 } });
+  const orq = criarOrquestracao({
+    sessao,
+    overlay: { broadcast() {}, atualizarConfig() {}, definirEstado() {} },
+    obs: { celebrate() {}, showTemporary() {} },
+    cfg: { ...config, welcomeEvery: 1 },
+    opcoesFila: {
+      _preparar: async (ev) => {
+        await new Promise((r) => preparos.push(r));
+        return { announcement: { type: ev.type, nome: ev.user, resultado: ev.resultado, chaveMemoria: ev.chaveMemoria }, audioFiles: [], duracoes: [] };
+      },
+      _tocar: async (a) => void falas.push(a.resultado || a.type),
+    },
+  });
+  const tiktok = new EventEmitter();
+  orq.ligarTikTok(tiktok);
+  const m = Object.assign(new EventEmitter(), {
+    aoEntrar: () => ({ chave: 'k1', vezes: 3 }),
+    registrarPresenca() {},
+    definirSala() {},
+    tratarComando(c) {
+      if (!c.text.startsWith('!')) return null;
+      if (c.text === '!esquecer') this.emit('esquecido', 'k1');
+      return { acao: c.text.slice(1), resultado: c.text === '!esquecer' ? 'esqueceu' : 'aderiu', chave: 'k1' };
+    },
+  });
+  orq.usarMemoria(m);
+  tiktok.emit('join', { user: 'Bia', idNum: '42' }); // "olha quem voltou" em preparo
+  await escoar();
+  assert.equal(orq.queue.estado, 'preparando');
+  tiktok.emit('comment', { user: 'Bia', idNum: '42', text: '!lembrar' });
+  tiktok.emit('comment', { user: 'Bia', idNum: '42', text: '!esquecer' });
+  for (let i = 0; i < 5; i++) {
+    preparos.shift()?.();
+    await escoar();
+  }
+  assert.deepEqual(falas, ['esqueceu'], 'só a confirmação do último pedido é falada');
+  orq.queue.stop();
+});

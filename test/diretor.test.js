@@ -10,10 +10,10 @@ import { ligarExtras } from '../src/extras.js';
 import { criarOrquestracao } from '../src/orquestracao.js';
 import { SessaoLive } from '../src/sessao.js';
 
-function montar({ everyMin = 5, idle = 40, welcomeEvery = 10 } = {}) {
+function montar({ everyMin = 5, idle = 40, welcomeEvery = 10, ia = false } = {}) {
   const relogio = { t: 1_766_246_400_000 };
   const agora = () => relogio.t;
-  const cfg = { ...config, welcomeEvery, idlePromptSeconds: idle, challenge: { ...config.challenge, everyMin } };
+  const cfg = { ...config, welcomeEvery, idlePromptSeconds: idle, challenge: { ...config.challenge, everyMin }, llm: { ...config.llm, enabled: ia, comments: ia } };
   const sessao = new SessaoLive({ agora, cfg });
   const preparados = [];
   const orq = criarOrquestracao({
@@ -71,6 +71,18 @@ test('morno: lança o desafio quando o intervalo permite; depois respeita CHALLE
   tiktok.emit('comment', { user: 'Bia', text: 'kkk' });
   avancar(10_000);
   assert.equal(passo(desafioFixo), null, 'outro desafio só depois de 5 minutos');
+});
+
+test('com a IA respondendo o chat: espera a resposta e só depois lança o desafio', async () => {
+  const { tiktok, passo, tipos, avancar } = montar({ everyMin: 5, idle: 0, ia: true });
+  avancar(5 * 60_000);
+  tiktok.emit('comment', { user: 'Ana', text: 'boa noite' });
+  avancar(10_000);
+  assert.equal(passo(desafioFixo), null, 'a resposta à Ana ainda está na fila');
+  await escoar();
+  assert.deepEqual(tipos(), ['comment']);
+  avancar(10_000);
+  assert.equal(passo(desafioFixo), 'desafio-relâmpago');
 });
 
 test('rajada de entradas: boas-vindas coletivas (sem nomes), uma a cada 3 minutos', async () => {
@@ -164,4 +176,18 @@ test('coletiva pelo caminho real: anuncia, mostra a cena de boas-vindas, termina
     cfgReal.obs.sceneWelcome = antes.cena;
     orq.queue.stop();
   }
+});
+
+test('live muito movimentada: eventos antigos não se acumulam enquanto a fila está ocupada', () => {
+  const { orq, passo, avancar } = montar({ idle: 40 });
+  // Ninguém consulta o ritmo com a fila ocupada: antes, horas de eventos ficavam guardadas e a
+  // limpeza de uma vez só parava o programa inteiro por alguns segundos
+  for (let i = 0; i < 150_000; i++) {
+    avancar(100);
+    orq.eventos.emit('evento', { tipo: 'comment', dados: {} });
+  }
+  const antes = performance.now();
+  passo();
+  const ms = performance.now() - antes;
+  assert.ok(ms < 400, `o primeiro passo depois disso levou ${Math.round(ms)} ms`);
 });

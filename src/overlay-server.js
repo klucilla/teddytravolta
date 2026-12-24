@@ -7,7 +7,7 @@ import path from 'node:path';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import { ROOT_DIR, config, log } from './config.js';
-import { iaDisponivel } from './llm.js';
+import { respondeChat } from './frases.js';
 
 // Quantos overlays podem ficar conectados ao mesmo tempo (o OBS usa um por cena).
 const MAX_CLIENTES = 20;
@@ -79,6 +79,11 @@ export class OverlayServer {
     });
   }
 
+  /** Quantos overlays estão conectados agora. */
+  get clientes() {
+    return this.wss.clients.size;
+  }
+
   /** Define quem informa o estado atual (meta, desafio...) para overlays que conectarem. */
   definirEstado(fn) {
     this.estadoAtual = fn;
@@ -86,10 +91,20 @@ export class OverlayServer {
 
   // O banner do overlay promete coisas ("comenta que o Teddy responde", "vinheta"). Ele só
   // mostra a promessa se o recurso estiver de fato disponível agora.
+  // temMeta e desafioAberto dizem o que NÃO vale mais: sem isso, o card de um desafio encerrado
+  // (live caiu, alguém venceu) e a barra de uma meta desligada ficavam na tela.
   #configOverlay() {
+    let tipos = [];
+    try {
+      tipos = this.estadoAtual().map((m) => m.type);
+    } catch (e) {
+      log('overlay', `não consegui ler o estado atual: ${e.message}`);
+    }
     return {
       type: 'overlay_config',
-      respondeChat: config.llm.comments && iaDisponivel(),
+      temMeta: tipos.includes('meta_progress'),
+      desafioAberto: tipos.includes('challenge'),
+      respondeChat: respondeChat(),
       agradeceFollows: config.thankFollows,
       agradeceLikes: config.thankLikes,
       temVinheta: config.chant || (!!config.jingleFile && fs.existsSync(config.jingleFile)),

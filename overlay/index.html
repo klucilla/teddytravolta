@@ -47,6 +47,8 @@
       inset 0 0 60px rgba(255, 215, 0, .08);
     transform: translateX(-50%) scale(0) rotate(-6deg);
     opacity: 0;
+    z-index: 2; /* acima do banner e do confete, que passava na frente do nome da pessoa */
+    overflow-wrap: anywhere; /* "kkkkkkk..." sem espaço atravessava a borda do card */
   }
   .card.show {
     animation: cardIn .7s cubic-bezier(.2, 1.6, .35, 1) forwards;
@@ -66,7 +68,7 @@
   .card .kicker {
     font-size: 40px;
     font-weight: 800;
-    letter-spacing: 8px;
+    letter-spacing: .2em;
     text-transform: uppercase;
     color: #ffd700;
     text-shadow: 0 0 18px rgba(255, 215, 0, .9);
@@ -81,8 +83,10 @@
     background-clip: text;
     color: transparent;
     filter: drop-shadow(0 4px 0 rgba(120, 50, 0, .8)) drop-shadow(0 0 26px rgba(255, 200, 0, .6));
-    word-break: break-word;
   }
+  /* O dourado é o fundo recortado pelas letras: um emoji virava só uma silhueta dourada, e no
+     desafio não dava para saber qual mandar. Com cor própria ele aparece como é. */
+  .card .nome .emoji { color: #fff; }
   .card .presente {
     margin-top: 18px;
     font-size: 52px;
@@ -90,7 +94,7 @@
     color: #7dfcff;
     text-shadow: 0 0 16px rgba(0, 230, 255, .9), 0 0 42px rgba(0, 230, 255, .5);
   }
-  .card .presente .emoji { font-size: 60px; }
+  .card .presente .emoji { font-size: 1.15em; }
 
   .card.big {
     box-shadow:
@@ -115,7 +119,7 @@
     width: max-content;    /* a pílula abraça o texto; a fonte é ajustada via JS (setBannerText) se passar de 1000px */
     padding: 20px 46px;
     border-radius: 999px;
-    z-index: 1;            /* o card é desenhado depois no DOM, então fica por cima se chegarem perto */
+    z-index: 1;            /* o card tem z-index 2: fica por cima se chegarem perto */
     pointer-events: none;
     background:
       radial-gradient(circle at 18% 0%, rgba(255, 0, 200, .30), transparent 60%),
@@ -233,6 +237,7 @@
   // ===== Banner fixo: instruções em rodízio =====
   // `se`: só aparece se o recurso estiver ligado (o servidor manda overlay_config ao
   // conectar). Sem isso o banner prometia "o Teddy responde você" com a IA desligada.
+  const APRESENTACAO = '🕺 Teddy Travolta — o urso mais disco do TikTok';
   const MENSAGENS = [
     { texto: '🌹 Manda uma rosa e o Teddy fala seu nome!' },
     { texto: '🎁 Presente de 100+ coins = festa completa com vinheta!', se: 'temVinheta' },
@@ -240,10 +245,17 @@
     { texto: '🍸 Compartilha a live e ganha um brinde do Teddy!' },
     { texto: '❤️ Manda likes que o Teddy capricha no moonwalk!', se: 'agradeceLikes' },
     { texto: '💬 Comenta aí que o Teddy responde você no chat!', se: 'respondeChat' },
-    { texto: '🕺 Teddy Travolta — o urso mais disco do TikTok' },
+    { texto: APRESENTACAO },
   ];
   let opcoes = {}; // chega do servidor; até lá, mostra tudo
-  const mensagensAtivas = () => MENSAGENS.filter((m) => !m.se || opcoes[m.se] !== false).map((m) => m.texto);
+  // Programa do Teddy fechado com o OBS ainda no ar: ninguém vai agradecer nem responder,
+  // então o banner só se apresenta. Um reinício rápido (menos de 10 s) não muda nada.
+  const FORA_DO_AR_MS = 10000;
+  let semServidorDesde = 0;
+  const mensagensAtivas = () =>
+    semServidorDesde && Date.now() - semServidorDesde > FORA_DO_AR_MS
+      ? [APRESENTACAO]
+      : MENSAGENS.filter((m) => !m.se || opcoes[m.se] !== false).map((m) => m.texto);
   const banner = document.getElementById('banner');
   let msgIdx = 0;
 
@@ -258,8 +270,9 @@
     }
   }
 
-  setBannerText(mensagensAtivas()[0]);
-  setInterval(() => {
+  function trocarBanner() {
+    const ativas = mensagensAtivas();
+    if (ativas.length === 1 && ativas[0] === banner.textContent) return; // nada para trocar
     banner.classList.add('trocando');
     setTimeout(() => {
       const lista = mensagensAtivas();
@@ -267,7 +280,9 @@
       setBannerText(lista[msgIdx]);
       banner.classList.remove('trocando');
     }, 500);
-  }, 8000);
+  }
+  setBannerText(mensagensAtivas()[0]);
+  setInterval(trocarBanner, 8000);
 
   const TIPOS_COM_CARD = ['gift', 'follow', 'share', 'comment', 'join', 'retorno', 'coletiva', 'milestone', 'challenge', 'challenge_win', 'meta', 'likes'];
 
@@ -282,49 +297,53 @@
 
     if (a.type === 'gift') {
       elKicker.textContent = a.big ? '🔥 Presentão! 🔥' : 'Presente!';
-      elPresente.innerHTML = '<span class="emoji">🎁</span> ' + escapeHtml(a.giftName || '') +
-        (a.coins ? ' · ' + a.coins + (a.coins === 1 ? ' coin' : ' coins') : '');
+      detalhe('🎁', (a.giftName || '') + (a.coins ? ' · ' + a.coins + (a.coins === 1 ? ' coin' : ' coins') : ''));
     } else if (a.type === 'follow') {
       elKicker.textContent = 'Novo seguidor!';
-      elPresente.innerHTML = '<span class="emoji">➕</span> entrou pra pista';
+      detalhe('➕', 'entrou pra pista');
     } else if (a.type === 'share') {
       elKicker.textContent = 'Compartilhou a live!';
-      elPresente.innerHTML = '<span class="emoji">🍸</span> ganhou um brinde do Teddy';
+      detalhe('🍸', 'ganhou um brinde do Teddy');
     } else if (a.type === 'comment') {
       elKicker.textContent = 'Respondendo o chat!';
-      elPresente.innerHTML = '<span class="emoji">💬</span> ' + escapeHtml(a.commentText || '');
+      detalhe('💬', a.commentText || '');
     } else if (a.type === 'join') {
       elKicker.textContent = 'Chegou na pista!';
-      elPresente.innerHTML = '<span class="emoji">👋</span> bem-vindo à festa';
+      detalhe('👋', 'bem-vindo à festa');
     } else if (a.type === 'coletiva') {
       elKicker.textContent = 'Chegou gente nova!';
-      elPresente.innerHTML = '<span class="emoji">🪩</span> sejam bem-vindos ao baile';
+      detalhe('🪩', 'sejam bem-vindos ao baile');
     } else if (a.type === 'retorno') {
       elKicker.textContent = 'Voltou pra pista!';
-      elPresente.innerHTML = '<span class="emoji">🪩</span> ' + escapeHtml(a.detalhe || '');
+      detalhe('🪩', a.detalhe || '');
     } else if (a.type === 'milestone') {
       elKicker.textContent = '🎉 Pista cheia! 🎉';
-      elPresente.innerHTML = '<span class="emoji">👥</span> espectadores na pista!';
+      detalhe('👥', 'espectadores na pista!');
     } else if (a.type === 'challenge') {
       elKicker.textContent = '⚡ Desafio-relâmpago! ⚡';
-      elPresente.innerHTML = '<span class="emoji">🏁</span> o primeiro a mandar no chat ganha!';
+      detalhe('🏁', 'o primeiro a mandar no chat ganha!');
     } else if (a.type === 'challenge_win') {
       elKicker.textContent = '🏆 Campeão do desafio! 🏆';
-      elPresente.innerHTML = '<span class="emoji">⚡</span> foi o mais rápido da pista!';
+      detalhe('⚡', 'foi o mais rápido da pista!');
     } else if (a.type === 'meta') {
       elKicker.textContent = '🎯 Meta batida! 🎯';
-      elPresente.innerHTML = '<span class="emoji">🎉</span> valeu, pista! Bora pra próxima!';
+      detalhe('🎉', 'valeu, pista! Bora pra próxima!');
     } else if (a.type === 'likes') {
       elKicker.textContent = 'Chuva de likes!';
-      elPresente.innerHTML = '<span class="emoji">🕺</span> moonwalk do Teddy! ' +
-        (a.count ? a.count + ' likes' : '');
+      detalhe('🕺', 'moonwalk do Teddy!' + (a.count ? ' ' + a.count + ' likes' : ''));
     }
     // Linha grande: nome da pessoa, número (marco), gatilho (desafio) ou "META!"
-    elNome.textContent =
+    elNome.replaceChildren(...comEmoji(
       a.type === 'milestone' ? String(a.count || '') :
       a.type === 'challenge' ? (a.trigger || '⚡') :
       a.type === 'meta' ? 'META!' :
-      (a.nome || 'amigo');
+      (a.nome || 'amigo')));
+
+    // Alturas somadas: o card termina no máximo a uns 700px do topo, sem cobrir o Teddy (com um
+    // comentário de 200 letras ele descia até uns 1100px)
+    caber(elKicker, 40, 28, 60);
+    caber(elNome, 84, 44, 190);
+    caber(elPresente, 52, 32, 230);
 
     card.classList.remove('show', 'hide', 'big');
     void card.offsetWidth; // reinicia a animação
@@ -338,29 +357,74 @@
     hideTimer = setTimeout(() => esconderCard(a), seconds * 1000);
   }
 
+  // Textos da live (apelido, comentário, presente) entram SEMPRE como texto, nunca como HTML
+  function emojiSolto(texto) {
+    const s = document.createElement('span');
+    s.className = 'emoji';
+    s.textContent = texto;
+    return s;
+  }
+  function detalhe(emoji, texto) {
+    elPresente.replaceChildren(emojiSolto(emoji), ' ' + texto);
+  }
+  // Separa os emojis do resto (cada um vira um <span class="emoji">, que tem cor própria).
+  // Sem o modificador "v" das expressões regulares: o navegador do OBS 30 não conhece.
+  const EMOJI = /([\p{Extended_Pictographic}\p{Regional_Indicator}][\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\ufe0f]*)/u;
+  function comEmoji(texto) {
+    return texto.split(EMOJI).map((parte, i) => (i % 2 ? emojiSolto(parte) : parte)).filter((parte) => parte !== '');
+  }
+
+  // Encolhe a fonte até o texto caber na altura; se nem na menor couber, corta com reticências
+  function caber(el, maior, menor, altura) {
+    let tamanho = maior;
+    el.style.fontSize = tamanho + 'px';
+    while (el.offsetHeight > altura && tamanho > menor) {
+      tamanho -= 2;
+      el.style.fontSize = tamanho + 'px';
+    }
+    const fim = el.lastChild;
+    const letras = el.offsetHeight > altura ? Array.from(fim.textContent) : [];
+    while (letras.length > 1 && el.offsetHeight > altura) {
+      letras.splice(-4);
+      fim.textContent = letras.join('') + '…';
+    }
+  }
+
   // Tira o card da tela (fim do tempo, ou fala interrompida pelo operador)
   let cardAtual = null;
   function esconderCard(a) {
-    {
-      clearTimeout(hideTimer);
-      cardAtual = null;
-      card.classList.remove('show', 'big');
-      card.classList.add('hide');
-      if (a.type === 'challenge') {
-        desafio = null; // a janela acabou junto com o card
-      } else if (desafio) {
-        // Outro card atropelou o desafio: ele volta com o tempo que ainda resta
-        const resta = (desafio.ate - Date.now()) / 1000;
-        if (resta > 3) {
-          const dados = desafio.dados;
-          voltaDesafioTimer = setTimeout(() => {
-            showAnnouncement({ ...dados, overlaySeconds: resta - 0.6, reapresentado: true });
-          }, 600);
-        } else {
-          desafio = null;
-        }
+    clearTimeout(hideTimer);
+    cardAtual = null;
+    card.classList.remove('show', 'big');
+    card.classList.add('hide');
+    if (a.type === 'challenge') {
+      desafio = null; // a janela acabou junto com o card
+    } else if (desafio) {
+      // Outro card atropelou o desafio: ele volta com o tempo que ainda resta
+      const resta = (desafio.ate - Date.now()) / 1000;
+      if (resta > 3) {
+        const dados = desafio.dados;
+        voltaDesafioTimer = setTimeout(() => {
+          showAnnouncement({ ...dados, overlaySeconds: resta - 0.6, reapresentado: true });
+        }, 600);
+      } else {
+        desafio = null;
       }
     }
+  }
+
+  // O que o servidor diz que está valendo agora (ao conectar, a cada 20 s e quando muda)
+  function aplicarConfig(c) {
+    opcoes = c;
+    semServidorDesde = 0;
+    if (c.temMeta === false) metaEl.style.display = 'none';
+    if (c.desafioAberto === false && desafio) {
+      // Encerrado antes do tempo do card: alguém venceu, a live caiu ou o Teddy reiniciou
+      clearTimeout(voltaDesafioTimer);
+      desafio = null;
+      if (cardAtual && cardAtual.type === 'challenge') esconderCard(cardAtual);
+    }
+    if (!mensagensAtivas().includes(banner.textContent)) trocarBanner();
   }
 
   function sparkles(n) {
@@ -376,12 +440,6 @@
       document.getElementById('stage').appendChild(s);
       setTimeout(() => s.remove(), 6000);
     }
-  }
-
-  function escapeHtml(t) {
-    const d = document.createElement('div');
-    d.textContent = t;
-    return d.innerHTML;
   }
 
   // ===== Barra de meta da live =====
@@ -404,16 +462,19 @@
     ws.onmessage = (ev) => {
       try {
         const data = JSON.parse(ev.data);
-        if (data.type === 'overlay_config') { opcoes = data; return; }
+        if (data.type === 'overlay_config') { aplicarConfig(data); return; }
         if (data.type === 'meta_progress') { updateMeta(data); return; }
         if (data.type === 'ocultar_card') { if (cardAtual) esconderCard(cardAtual); return; }
         showAnnouncement(data);
       } catch (e) { console.error(e); }
     };
-    ws.onclose = () => setTimeout(connect, 2000);
+    ws.onclose = () => {
+      if (!semServidorDesde) semServidorDesde = Date.now();
+      setTimeout(connect, 2000);
+    };
     ws.onerror = () => ws.close();
   }
-  connect();
+  if (location.host) connect(); // arquivo aberto direto (file://) não tem servidor: só o ?demo
 
   // Teste manual no navegador: ?demo=1 mostra um card de exemplo
   if (new URLSearchParams(location.search).has('demo')) {

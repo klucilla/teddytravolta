@@ -43,9 +43,9 @@ function mesmoToken(recebido, esperado) {
 
 /**
  * Liga o painel. Devolve { porta, token, parar } ou null se não conseguiu (porta ocupada).
- * @param {{ orq: any, sessao: any, tiktok: any, obs: any, memoria?: any, diretor?: any, cortes?: any }} pecas
+ * @param {{ orq: any, sessao: any, tiktok: any, obs: any, overlay?: any, memoria?: any, diretor?: any, cortes?: any }} pecas
  */
-export async function iniciarPainel({ orq, sessao, tiktok, obs, memoria = null, diretor = null, cortes = null }) {
+export async function iniciarPainel({ orq, sessao, tiktok, obs, overlay = null, memoria = null, diretor = null, cortes = null }) {
   const token = escolherToken(config.painel.token);
   let host = ''; // "127.0.0.1:<porta>", definido depois de escutar
   const atraso = monitorEventLoopDelay({ resolution: 20 });
@@ -58,7 +58,8 @@ export async function iniciarPainel({ orq, sessao, tiktok, obs, memoria = null, 
   const anunciou = () => contadores.anuncios++;
   const descartou = (d) => {
     contadores.descartes++;
-    descartesRecentes.unshift({ tipo: d.tipo, quem: sanitizeName(d.dados?.user), quando: Date.now() });
+    // Meta, desafio e ocioso não têm pessoa: sem a guarda, sanitizeName devolve "amigo"
+    descartesRecentes.unshift({ tipo: d.tipo, quem: d.dados?.user ? sanitizeName(d.dados.user) : '', quando: Date.now() });
     descartesRecentes.length = Math.min(descartesRecentes.length, 5);
   };
   orq.eventos.on('evento', contar);
@@ -93,6 +94,7 @@ export async function iniciarPainel({ orq, sessao, tiktok, obs, memoria = null, 
       },
       ia: {
         configurada: config.llm.enabled,
+        comentarios: config.llm.comments,
         disponivel: iaDisponivel(),
         silenciada: controleIA.silenciada,
         chatSuspenso: controleIA.chatSuspenso,
@@ -110,33 +112,30 @@ export async function iniciarPainel({ orq, sessao, tiktok, obs, memoria = null, 
     };
   }
 
+  // Cada comando devolve [fez?, mensagem]: a página mostra diferente o que não teve efeito
+  const feito = (deu, sim, nao) => [!!deu, deu ? sim : nao];
+  const mudarIA = (campo, valor, mensagem) => {
+    controleIA[campo] = valor;
+    overlay?.atualizarConfig?.(); // o banner para (ou volta) a prometer resposta já, não em 20 s
+    return [true, mensagem];
+  };
   const comandos = {
-    pausar: () => (orq.queue.pausar() ? 'Fila pausada: a fala atual termina e nada novo começa.' : 'A fila já estava pausada.'),
-    retomar: () => (orq.queue.retomar() ? 'Fila retomada.' : 'A fila não estava pausada.'),
+    pausar: () => feito(orq.queue.pausar(), 'Fila pausada: a fala atual termina e nada novo começa.', 'A fila já estava pausada.'),
+    retomar: () => feito(orq.queue.retomar(), 'Fila retomada.', 'A fila não estava pausada.'),
     interromper: ({ id }) =>
-      orq.queue.interromper(Number.isInteger(id) ? id : undefined) ? 'Fala interrompida.' : 'Essa fala já tinha terminado.',
-    silenciar_ia: () => {
-      controleIA.silenciada = true;
-      return 'IA silenciada: só frases fixas até reativar.';
-    },
-    reativar_ia: () => {
-      controleIA.silenciada = false;
-      return 'IA reativada.';
-    },
-    suspender_chat: () => {
-      controleIA.chatSuspenso = true;
-      return 'Respostas ao chat suspensas (agradecimentos continuam).';
-    },
-    retomar_chat: () => {
-      controleIA.chatSuspenso = false;
-      return 'Respostas ao chat retomadas.';
-    },
+      feito(orq.queue.interromper(Number.isInteger(id) ? id : undefined), 'Fala interrompida.', 'Essa fala já tinha terminado.'),
+    silenciar_ia: () => mudarIA('silenciada', true, 'IA silenciada: só frases fixas até reativar.'),
+    reativar_ia: () => mudarIA('silenciada', false, 'IA reativada.'),
+    suspender_chat: () => mudarIA('chatSuspenso', true, 'Respostas ao chat suspensas (agradecimentos continuam).'),
+    retomar_chat: () => mudarIA('chatSuspenso', false, 'Respostas ao chat retomadas.'),
     desafio_agora: () =>
-      orq.tickDesafio()
-        ? 'Desafio lançado: a janela abre quando o Teddy anunciar.'
-        : 'Agora não dá: a live precisa estar no ar, sem fila, sem pausa e sem outro desafio.',
+      feito(
+        orq.tickDesafio(),
+        'Desafio lançado: a janela abre quando o Teddy anunciar.',
+        'Agora não dá: a live precisa estar no ar, sem fila, sem pausa e sem outro desafio.'
+      ),
     proxima_danca: async () =>
-      (await obs.proximaDanca?.()) ? 'Trocando de dança.' : 'Agora não dá: OBS desconectado, cena manual ou fala em andamento.',
+      feito(await obs.proximaDanca?.(), 'Trocando de dança.', 'Agora não dá: OBS desconectado, cena manual ou fala em andamento.'),
   };
 
   const app = express();
@@ -168,14 +167,21 @@ export async function iniciarPainel({ orq, sessao, tiktok, obs, memoria = null, 
       const fazer = Object.hasOwn(comandos, acao) ? comandos[acao] : null;
       if (!fazer) return res.status(400).json({ ok: false, mensagem: 'Comando desconhecido.' });
       try {
-        const mensagem = await fazer(req.body || {});
+        const [fez, mensagem] = await fazer(req.body || {});
         log('painel', `comando "${acao}": ${mensagem}`);
-        res.json({ ok: true, mensagem });
+        res.json({ ok: true, feito: fez, mensagem });
       } catch (e) {
         res.status(500).json({ ok: false, mensagem: `Falhou: ${e.message}` });
       }
     }
   );
+
+  // Corpo inválido ou grande demais: o padrão do express era uma página HTML com o caminho dos
+  // arquivos, que o painel nem conseguia ler. (O Express reconhece este tratador pelos 4 parâmetros.)
+  app.use((/** @type {any} */ e, req, res, next) => {
+    if (res.headersSent) return next(e);
+    res.status(e.status || 500).json({ ok: false, mensagem: 'Pedido inválido.' });
+  });
 
   const servidor = http.createServer(app);
   const escutando = await new Promise((resolve) => {
@@ -206,7 +212,11 @@ export async function iniciarPainel({ orq, sessao, tiktok, obs, memoria = null, 
     token,
     async parar() {
       desligar();
-      await new Promise((r) => servidor.close(() => r(undefined)));
+      // O navegador mantém conexões abertas de reserva; o close() sozinho esperava por elas, e
+      // o Ctrl+C ficava preso com o overlay e o OBS ainda ligados.
+      const fechou = new Promise((r) => servidor.close(() => r(undefined)));
+      servidor.closeAllConnections();
+      await fechou;
     },
   };
 }

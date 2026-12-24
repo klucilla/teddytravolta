@@ -31,14 +31,45 @@ export class ObsController {
     this.stopped = false;
     // Cena escolhida à mão no OBS (fora das cenas do Teddy): a automação de cenas pausa.
     this.manual = false;
+    // Gravação em andamento no OBS, ou null: { id, inicioMs, duracaoMs, vistaAte }
+    this.gravacao = null;
 
     this.obs.on('ConnectionClosed', () => {
       if (this.connected) log('obs', 'conexão perdida, tentando reconectar...');
+      // Sem conexão, uma troca de gravação passaria despercebida (ver #acompanharGravacao)
+      if (this.gravacao && this.connected) this.gravacao.vistaAte = Date.now();
       this.connected = false;
       this.#scheduleReconnect();
     });
     // Acompanha a cena real do OBS, inclusive quando o operador troca à mão
     this.obs.on('CurrentProgramSceneChanged', (ev) => this.#cenaMudou(ev?.sceneName));
+    // Só o começo e o fim trocam a gravação. Pausar e retomar também chegam por aqui, então
+    // vale o outputState (qual foi a mudança), não o outputActive.
+    this.obs.on('RecordStateChanged', (ev) => {
+      const estado = String(ev?.outputState || '');
+      if (estado.endsWith('_STARTED')) this.#novaGravacao('inicio', Date.now());
+      else if (estado.endsWith('_STOPPED')) this.gravacao = null;
+    });
+  }
+
+  // origem 'inicio': vimos a gravação começar. 'deduzida': já estava em andamento, e o início
+  // é uma conta (o npm run cortes não toma esse id como prova de que é outra gravação).
+  #novaGravacao(origem, inicioMs) {
+    this.gravacao = { id: `${origem}-${inicioMs}`, inicioMs, duracaoMs: 0, vistaAte: null };
+  }
+
+  // Mantém o identificador da gravação a partir do status do OBS. Cobre o que o evento de
+  // início não viu: Teddy ligado no meio da gravação, ou gravação trocada durante uma queda.
+  #acompanharGravacao({ ativa, pausada, duracaoMs }) {
+    if (!ativa) {
+      if (!pausada) this.gravacao = null; // "não ativa, mas pausada" ainda é a mesma gravação
+      return;
+    }
+    const comecouNoMaximoEm = Date.now() - duracaoMs; // a pausa só faria ter começado antes
+    const g = this.gravacao;
+    const outra = !g || duracaoMs < g.duracaoMs || (g.vistaAte !== null && comecouNoMaximoEm > g.vistaAte);
+    if (outra) this.#novaGravacao('deduzida', comecouNoMaximoEm);
+    Object.assign(this.gravacao, { duracaoMs, vistaAte: null });
   }
 
   /** true enquanto o operador estiver numa cena que não é do Teddy (intervalo, pausa...). */
@@ -56,6 +87,7 @@ export class ObsController {
         OBS_TIMEOUT_MS,
         'GetCurrentProgramScene'
       );
+      if (this.stopped) return; // o stop() veio no meio: ligar o rodízio agora prenderia o programa
       this.connected = true;
       log('obs', `conectado em ${url}`);
       log('obs', `cena atual: ${currentProgramSceneName}`);
@@ -197,15 +229,45 @@ export class ObsController {
   }
 
   /**
+   * Recarrega as fontes Navegador que apontam para o overlay. Com o OBS aberto ANTES do Teddy,
+   * a página não carrega e a fonte fica em branco a live inteira: ela não tenta de novo sozinha.
+   * @returns {Promise<number>} quantas fontes foram recarregadas
+   */
+  async recarregarOverlay() {
+    if (!this.connected) return 0;
+    let n = 0;
+    try {
+      const { inputs } = await comPrazo(this.obs.call('GetInputList', { inputKind: 'browser_source' }), OBS_TIMEOUT_MS, 'listar as fontes');
+      for (const { inputName } of inputs) {
+        const { inputSettings } = await comPrazo(this.obs.call('GetInputSettings', { inputName }), OBS_TIMEOUT_MS, 'ler a fonte');
+        // Só a nossa: outras fontes Navegador (alertas, chat) não são assunto do Teddy
+        if (!new RegExp(`^https?://[^/]+:${config.overlayPort}(/|$)`).test(String(inputSettings?.url || ''))) continue;
+        await comPrazo(
+          this.obs.call('PressInputPropertiesButton', { inputName, propertyName: 'refreshnocache' }),
+          OBS_TIMEOUT_MS,
+          'recarregar o overlay'
+        );
+        n++;
+      }
+    } catch (e) {
+      log('obs', `não consegui recarregar o overlay: ${e.message}`);
+    }
+    return n;
+  }
+
+  /**
    * A gravação do OBS está ativa? Só LÊ o status (central de cortes): o Teddy nunca inicia
    * nem para a gravação. null se o OBS não respondeu.
-   * @returns {Promise<{ ativa: boolean, pausada: boolean, duracaoMs: number } | null>}
+   * gravacao e inicioMs identificam a gravação e não mudam com a pausa (null sem gravação).
+   * @returns {Promise<{ ativa: boolean, pausada: boolean, duracaoMs: number, gravacao: string | null, inicioMs: number | null } | null>}
    */
   async statusGravacao() {
     if (!this.connected) return null;
     try {
       const r = await comPrazo(this.obs.call('GetRecordStatus'), OBS_TIMEOUT_MS, 'status da gravação');
-      return { ativa: !!r.outputActive, pausada: !!r.outputPaused, duracaoMs: Number(r.outputDuration) || 0 };
+      const status = { ativa: !!r.outputActive, pausada: !!r.outputPaused, duracaoMs: Number(r.outputDuration) || 0 };
+      this.#acompanharGravacao(status);
+      return { ...status, gravacao: this.gravacao?.id ?? null, inicioMs: this.gravacao?.inicioMs ?? null };
     } catch {
       return null;
     }

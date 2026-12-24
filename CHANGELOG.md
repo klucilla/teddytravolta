@@ -2,6 +2,71 @@
 
 **🇺🇸 English** · [🇧🇷 Português](#-português)
 
+## v1.4.0 — 2026-12-24
+
+Fixes and improvements from a second audit of the whole project.
+
+### Added
+- **`npm run obs:montar`** sets up OBS for you: a vertical profile and a scene collection of
+  their own, with the videos, the overlay, the music and the desktop audio capture. It leaves
+  your existing profiles and collections alone and can run again at any time.
+- **`npm run checar`** checks everything before the live (`.env`, OBS, voice, LLM, FFmpeg) and
+  tells you what to fix. It changes nothing.
+- **The LLM now classifies each comment before answering it.** Insults, hate, sexual content,
+  threats, scams, politics and attempts to manipulate the bear get no answer. If the LLM can't
+  classify a comment, Teddy doesn't answer it.
+- Recommended model: `gemma4:12b` (12 GB GPU or more); `qwen2.5:7b-instruct` remains the
+  lighter default. New `LLM_NUM_CTX` option.
+- If OBS was open before Teddy, the overlay source is reloaded by itself.
+- **Less repetition:** in quiet moments Teddy brings up a different subject each time and drops
+  a line that is too close to a recent one. Ready-made lines only come back after the whole list
+  has been used, and viewer milestones have more than one line.
+
+### Fixed
+- **LLM:** models that "think" (such as `qwen3.5`) returned empty answers. A missing model is
+  now reported with the command that installs it. A reply cut by the limit ends at the last
+  complete sentence.
+- **LLM while loading:** comments that arrived before the model was ready paused the LLM for
+  another 30 seconds after it was. Not anymore.
+- **Slow LLM:** `LLM_TIMEOUT_MS` now covers the whole comment (classifying and answering). Two
+  comments at the same time no longer make each other fail.
+- **Someone at risk:** a comment about self-harm always shows a warning in the console, even
+  with the LLM off. Teddy doesn't answer it.
+- **Voice:** when the voice service drops a request, Teddy tries up to three times before using
+  a ready-made line without the person's name.
+- **Moderation:** the filter now also covers hate, threats, sexual content, suicide, weapons,
+  drugs and scams, plus common English and Spanish terms. Disguises (repeated or separated
+  letters, numbers, other alphabets, invisible characters, asterisks) no longer get through
+  easily. Offensive usernames written as one word become "amigo".
+- **Connection:** Teddy no longer hangs if the TikTok connection service stops answering. He
+  gives up after 45 seconds and tries again. A late failure of an old attempt no longer takes
+  down the connection that works.
+- **Queue:** `!esquecer` also cancels a greeting being prepared or waiting for the end of a
+  pause. Lines that expire during a long pause are dropped. An overlay or OBS error no longer
+  silences Teddy. If the live drops, a challenge not yet announced is cancelled.
+- **Clip center:** pausing the OBS recording no longer loses highlights. `npm run cortes` shows
+  what was left out and why, no longer uses highlights from another recording, handles
+  recordings that OBS split into several files and rejects invalid options.
+- **Overlay:** long comments no longer overflow the card, emojis keep their colors, and ended
+  challenges and disabled goals leave the screen. The banner stops promising replies when the
+  chat is suspended.
+- **Challenge:** interrupting its announcement also ends the challenge.
+- **Panel:** warns when it loses contact with Teddy, accepts the new URL in the same tab, and an
+  open tab no longer blocks Ctrl+C.
+- **Simulator:** about 10 minutes show every enabled feature, including a won challenge and a
+  reached goal.
+- **Rehearsal:** `--velocidade` can come before the script, and the `ocioso` step speaks on time.
+  The script clock starts when Teddy is ready, and the new `aguardar_anuncio` step waits for an
+  announcement, so a slow computer no longer changes the result.
+- Dependencies updated: `npm audit` reports 0 vulnerabilities.
+
+### Verified
+- 271 automated tests, lint and type check clean. The tests no longer read your `.env`.
+- OBS 32.1.2: setup, scene switching, recording with a pause and the overlay reload.
+- LLM: 80 of 80 test comments handled correctly with `gemma4:12b` (40 to answer, 40 to refuse).
+  No filter is perfect: keep an eye on the chat.
+- **Not verified in a real live yet.**
+
 ## v1.3.0 — 2026-12-20
 
 New features: the fourth phase of the December 2026 external audit. All of them are **off
@@ -331,6 +396,71 @@ First public release.
 ---
 
 ## 🇧🇷 Português
+
+## v1.4.0 — 2026-12-24
+
+Correções e melhorias de uma segunda auditoria do projeto inteiro.
+
+### Adicionado
+- **`npm run obs:montar`** monta o OBS para você: um perfil vertical e uma coleção de cenas
+  próprios, com os vídeos, o overlay, a música e a captura do som do PC. Não mexe nos seus
+  perfis e coleções e pode rodar de novo quando quiser.
+- **`npm run checar`** confere tudo antes da live (`.env`, OBS, voz, IA, FFmpeg) e diz o que
+  arrumar. Não muda nada.
+- **A IA agora classifica cada comentário antes de responder.** Ofensa, ódio, conteúdo sexual,
+  ameaça, golpe, política e tentativa de manipular o urso ficam sem resposta. Se a IA não
+  conseguir classificar, o Teddy não responde.
+- Modelo recomendado: `gemma4:12b` (GPU de 12 GB ou mais); o `qwen2.5:7b-instruct` continua
+  como padrão mais leve. Opção nova: `LLM_NUM_CTX`.
+- Se o OBS já estava aberto antes do Teddy, a fonte do overlay é recarregada sozinha.
+- **Menos repetição:** nos momentos calmos o Teddy puxa um assunto diferente por vez e descarta
+  a fala parecida demais com uma recente. As frases prontas só voltam depois que a lista toda
+  saiu, e os marcos de espectadores têm mais de uma frase.
+
+### Corrigido
+- **IA:** modelos que "pensam" (como o `qwen3.5`) devolviam resposta vazia. Modelo não
+  instalado agora aparece no console com o comando que o instala. Resposta cortada pelo limite
+  termina na última frase completa.
+- **IA carregando:** comentários que chegavam antes de o modelo ficar pronto pausavam a IA por
+  mais 30 segundos depois disso. Não acontece mais.
+- **IA lenta:** o `LLM_TIMEOUT_MS` agora vale para o comentário inteiro (moderar e responder).
+  Dois comentários ao mesmo tempo não derrubam mais um ao outro.
+- **Pessoa em risco:** comentário sobre se machucar sempre gera um aviso no console, mesmo com a
+  IA desligada. O Teddy não responde.
+- **Voz:** quando o serviço de voz derruba o pedido, o Teddy tenta até três vezes antes de usar
+  uma fala pronta sem o nome da pessoa.
+- **Moderação:** o filtro agora também cobre ódio, ameaça, conteúdo sexual, suicídio, armas,
+  drogas e golpes, além de termos comuns em inglês e espanhol. Disfarces (letra repetida ou
+  separada, número, outros alfabetos, caractere invisível, asterisco) não passam mais com
+  facilidade. Apelido ofensivo escrito colado vira "amigo".
+- **Conexão:** o Teddy não fica mais preso se o serviço de conexão com o TikTok parar de
+  responder. Desiste em 45 segundos e tenta de novo. A falha atrasada de uma tentativa antiga
+  não derruba mais a conexão que funciona.
+- **Fila:** `!esquecer` cancela também a saudação em preparo ou esperando o fim da pausa. Fala
+  que vence numa pausa longa é descartada. Um erro no overlay ou no OBS não cala mais o Teddy.
+  Se a live cair, o desafio ainda não anunciado é cancelado.
+- **Central de cortes:** pausar a gravação do OBS não faz mais perder destaques. O
+  `npm run cortes` mostra o que ficou de fora e por quê, não usa mais destaques de outra
+  gravação, entende a gravação que o OBS dividiu em vários arquivos e recusa opções inválidas.
+- **Overlay:** comentário longo não estoura mais o card, os emojis mantêm a cor, e desafio
+  encerrado e meta desligada saem da tela. O banner para de prometer resposta quando o chat
+  está suspenso.
+- **Desafio:** interromper o anúncio encerra também o desafio.
+- **Painel:** avisa quando perde contato com o Teddy, aceita a URL nova na mesma aba, e uma aba
+  aberta não prende mais o Ctrl+C.
+- **Simulador:** uns 10 minutos mostram todos os recursos ligados, inclusive desafio vencido e
+  meta batida.
+- **Ensaio:** `--velocidade` pode vir antes do roteiro, e o passo `ocioso` fala na hora. O relógio
+  do roteiro começa com o Teddy pronto, e o passo novo `aguardar_anuncio` espera um anúncio sair:
+  um computador lento não muda mais o resultado.
+- Dependências atualizadas: `npm audit` com 0 vulnerabilidades.
+
+### Verificado
+- 271 testes automáticos, lint e checagem de tipos limpos. Os testes não leem mais o seu `.env`.
+- OBS 32.1.2: montagem, troca de cenas, gravação com pausa e recarregamento do overlay.
+- IA: 80 de 80 comentários de teste tratados corretamente com o `gemma4:12b` (40 para
+  responder, 40 para recusar). Nenhum filtro é perfeito: acompanhe o chat.
+- **Ainda não verificado numa live real.**
 
 ## v1.3.0 — 2026-12-20
 

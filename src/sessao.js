@@ -52,12 +52,16 @@ export class SessaoLive {
     return zerar;
   }
 
-  /** A live caiu: desafio em andamento não vale mais. */
+  /** A live caiu: desafio em andamento (ou ainda por anunciar) não vale mais. */
   desconectou() {
-    if (this.desafioAtivo) {
-      log('desafio', `cancelado: a live caiu ("${this.desafioAtivo.trigger}")`);
-      this.desafioAtivo = null;
-    }
+    this.cancelarDesafio('a live caiu');
+  }
+
+  cancelarDesafio(motivo) {
+    this.desafioPendenteDesde = 0;
+    if (!this.desafioAtivo) return;
+    log('desafio', `cancelado: ${motivo} ("${this.desafioAtivo.trigger}")`);
+    this.desafioAtivo = null;
   }
 
   // ---------- meta ----------

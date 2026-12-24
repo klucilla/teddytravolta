@@ -177,9 +177,10 @@ chuva de likes. Dois iguais em 20 s viram um só. Os destaques não guardam nome
    em `%LOCALAPPDATA%\TeddyTravolta\cortes\destaques-AAAA-MM-DD.jsonl`.
 3. Se esquecer de gravar, o console avisa, e o destaque conta como "perdido" no painel.
 
-O comando acha a gravação certa pela **data de criação do arquivo**. Se você copiou ou
-converteu o vídeo depois (o arquivo novo tem outra data), aponte os destaques na mão com
-`--destaques`.
+O comando acha a gravação pelo **horário do vídeo**, inclusive em arquivo convertido pelo OBS
+ao parar de gravar. Pausar a gravação não atrapalha. Ele mostra quantos destaques ficaram de
+fora e por quê. Se algum for deste vídeo, indique o arquivo com `--destaques`: todos os
+daquela gravação são usados.
 
 Dica: com a gravação em **MP4 híbrido** (OBS 30.2+, em Configurações → Saída → Gravação →
 Formato), os destaques também viram **capítulos** dentro do próprio arquivo de vídeo.
@@ -190,7 +191,7 @@ Formato), os destaques também viram **capítulos** dentro do próprio arquivo d
 npm run cortes -- "C:\Videos\2026-12-20 21-00-00.mp4"
 ```
 
-O comando acha os destaques daquela gravação pelo horário do arquivo e recorta 15 s antes e
+O comando acha os destaques daquela gravação e recorta 15 s antes e
 12 s depois de cada um. Momentos próximos viram um clipe só. Os clipes vão para uma pasta
 ao lado da gravação, com um `legendas.txt` com título e hashtags sugeridos.
 
@@ -219,7 +220,9 @@ npm run ensaio -- ensaios/desafio.json --seco      # sem voz e sem IA: rápido e
 `--velocidade 2` acelera o roteiro. Os roteiros de exemplo ficam em `ensaios/`. Copie um
 deles e monte o seu. Passos disponíveis (campo `tipo`): `presente`, `comentario`, `likes`,
 `follow`, `share`, `entrada`, `espectadores`, `queda`, `nova_sala`, `aguardar_conexao`,
-`voz_fora`, `desafio` e `ocioso`.
+`aguardar_anuncio` (espera o Teddy anunciar o tipo indicado em `de`),
+`voz_fora`, `desafio` e `ocioso`. No ensaio, só o roteiro manda: o Teddy não puxa papo nem
+lança desafio sozinho, e o passo `ocioso` fala na hora marcada.
 
 **Recomendado antes de cada live:** um ensaio com voz e OBS de verdade (`npm run ensaio --
 ensaios/abertura.json`) para conferir áudio, cenas e overlay.

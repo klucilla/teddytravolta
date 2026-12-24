@@ -35,8 +35,16 @@ export function criarDiretor({ orq, cfg = config, agora = () => Date.now() }) {
   let ultimaColetiva = 0;
   let ultimoDesafio = agora(); // o primeiro desafio só depois de CHALLENGE_EVERY_MIN
 
+  // Limpa a cada evento, e não só ao consultar o ritmo: com a fila sempre ocupada ninguém
+  // consulta, e a lista crescia a live inteira
+  const limpar = (lista) => {
+    while (lista.length && lista[0] < agora() - JANELA_MS) lista.shift();
+  };
   const aoEvento = ({ tipo }) => {
-    if (recentes[tipo]) recentes[tipo].push(agora());
+    const lista = recentes[tipo];
+    if (!lista) return;
+    lista.push(agora());
+    limpar(lista);
   };
   const aoFim = () => {
     fimDaUltimaFala = agora();
@@ -47,7 +55,7 @@ export function criarDiretor({ orq, cfg = config, agora = () => Date.now() }) {
   const contar = (tipo, janelaMs) => {
     const limite = agora() - janelaMs;
     const lista = recentes[tipo];
-    while (lista.length && lista[0] < agora() - JANELA_MS) lista.shift();
+    limpar(lista);
     return lista.filter((t) => t >= limite).length;
   };
 

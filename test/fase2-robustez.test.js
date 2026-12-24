@@ -2,15 +2,17 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { mock, test } from 'node:test';
+import { MsEdgeTTS } from 'msedge-tts';
 import * as proto from 'tiktok-live-proto/v3';
 import { WebSocket } from 'ws';
 import { config, log, paraLog } from '../src/config.js';
 import { OverlayServer, tokenValido } from '../src/overlay-server.js';
 import { ThankQueue, buildAnnouncement, nomeDoPresente } from '../src/queue.js';
 import { TikTokSource, idDe, motivoIncompleto } from '../src/tiktok.js';
-import { FRASES_RESERVA, audioDeReserva, cacheFileFor, disjuntorTts, sanitizeName, synthesize, ttsEmPausa } from '../src/tts.js';
+import { FRASES_RESERVA, audioDeReserva, cacheFileFor, disjuntorTts, sanitizeName, sintetizarTemporario, synthesize, ttsEmPausa } from '../src/tts.js';
 
 const vazio = (tipo) => proto[tipo].decode(new Uint8Array(0));
 
@@ -383,5 +385,39 @@ test('overlay recém-conectado recebe configuração e estado atual na hora', as
   } finally {
     servidor.stop();
     Object.assign(config, { overlayPort: antes.porta, overlayHost: antes.host, overlayToken: antes.token });
+  }
+});
+
+test('voz: conexão que cai no meio da síntese é tentada de novo, até três vezes', async (t) => {
+  const dirAntes = config.dadosDir;
+  config.dadosDir = fs.mkdtempSync(path.join(os.tmpdir(), 'teddy-voz-'));
+  disjuntorTts.reiniciar();
+  let falhasRestantes = 2;
+  t.mock.method(MsEdgeTTS.prototype, 'setMetadata', async () => {});
+  const pedido = t.mock.method(MsEdgeTTS.prototype, 'toStream', () => ({
+    audioStream: (async function* () {
+      yield Buffer.from('audio');
+      if (falhasRestantes-- > 0) throw new Error('Stream closed before the synthesis completed');
+    })(),
+  }));
+  try {
+    const arquivo = await sintetizarTemporario('oi, pista');
+    assert.equal(fs.readFileSync(arquivo, 'utf8'), 'audio', 'nada da tentativa que falhou');
+    assert.equal(pedido.mock.callCount(), 3);
+    falhasRestantes = 9;
+    await assert.rejects(sintetizarTemporario('oi, pista'), /Stream closed/);
+    assert.equal(pedido.mock.callCount(), 6);
+    assert.equal(ttsEmPausa(), false, 'as três tentativas contam como uma falha');
+    falhasRestantes = 9;
+    await assert.rejects(sintetizarTemporario('oi, pista'), /Stream closed/);
+    assert.throws(() => disjuntorTts.verificar(), /em pausa por 20s/, 'queda rápida: pausa curta');
+    disjuntorTts.reiniciar();
+    disjuntorTts.falha({ semResposta: true });
+    disjuntorTts.falha({ semResposta: true });
+    assert.throws(() => disjuntorTts.verificar(), /em pausa por 60s/, 'sem resposta segura a fila: pausa longa');
+  } finally {
+    disjuntorTts.reiniciar();
+    fs.rmSync(config.dadosDir, { recursive: true, force: true });
+    config.dadosDir = dirAntes;
   }
 });
