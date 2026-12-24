@@ -3,7 +3,7 @@
 // SEMPRE tolerante a falha: se o Ollama estiver fora, lento ou retornar vazio,
 // devolve null e o chamador usa o fallback (listas fixas / pula o comentário).
 import { config, log } from './config.js';
-import { textoBloqueado } from './moderation.js';
+import { prepararComentario, textoBloqueado } from './moderation.js';
 
 const PERSONA =
   'Você é o Teddy Travolta, um urso de pelúcia animado e carismático que dança disco ' +
@@ -147,8 +147,8 @@ export async function generateEngagement() {
  */
 export async function respondToComment({ user, text }) {
   if (!config.llm.enabled || !config.llm.comments) return null;
-  const comentario = String(text || '').replace(/[\r\n]+/g, ' ').slice(0, 200);
-  if (!comentario.trim()) return null;
+  const comentario = prepararComentario(text);
+  if (!comentario) return null;
 
   // 1) Moderação determinística — não depende do modelo
   if (textoBloqueado(comentario)) {

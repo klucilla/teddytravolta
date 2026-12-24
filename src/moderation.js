@@ -69,6 +69,23 @@ const desmascarar = (texto) =>
     .replace(/[013457@$]/g, (c) => LEET[c])
     .replace(/(\p{L})[._*-]+(?=\p{L})/gu, '$1');
 
+const COMENTARIO_MAX = 200;
+
+/**
+ * A forma única do comentário que o sistema usa: é ela que a moderação analisa, que a IA
+ * recebe e que o overlay mostra. Antes a moderação e a IA viam só os primeiros 200
+ * caracteres, mas o overlay mostrava o texto inteiro — um link depois do corte passava
+ * sem ninguém olhar.
+ */
+export function prepararComentario(texto) {
+  const limpo = String(texto || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return Array.from(limpo).slice(0, COMENTARIO_MAX).join('').trim();
+}
+
 /** true se o texto tem link, spam ou palavrão e não deve ir para a voz nem para o overlay. */
 export function textoBloqueado(texto) {
   const bruto = String(texto || '');

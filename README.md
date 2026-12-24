@@ -52,7 +52,7 @@ talking illusion).
 
 ## Stack
 
-- **Node.js 20+** (ESM) · [tiktok-live-connector](https://github.com/zerodytrash/TikTok-Live-Connector) (live events)
+- **Node.js 22+** (ESM) · [tiktok-live-connector](https://github.com/zerodytrash/TikTok-Live-Connector) (live events)
 - **msedge-tts** — free Brazilian Portuguese voice (Edge TTS, no API key)
 - **obs-websocket-js v5** — OBS control · **express + ws** — overlay
 - **ffmpeg/ffplay** — audio playback and video post-production
@@ -61,7 +61,7 @@ talking illusion).
 ## Requirements
 
 - Windows 10/11 (audio playback uses ffplay with a native Windows fallback)
-- [Node.js 20+](https://nodejs.org) (required by `tiktok-live-connector` 2.4)
+- [Node.js 22+](https://nodejs.org) (Node 24 LTS recommended; `tiktok-live-connector` 2.4 dependencies require 22+)
 - [OBS Studio 30+](https://obsproject.com) (WebSocket is built in)
 - ffmpeg: `winget install Gyan.FFmpeg.Essentials`
 - *(Optional)* [Ollama](https://ollama.com) with `ollama pull qwen2.5:7b-instruct`
@@ -117,6 +117,12 @@ into `OBS_PASSWORD` in your `.env`.
 
 > If OBS is closed the system keeps running (audio + overlay) and reconnects on its
 > own every 5s.
+
+**Scene picked by hand:** if you switch OBS to a scene that is not one of Teddy's
+(opening, break, "be right back"), the system notices and **stops switching scenes on its
+own**: no dance rotation and no celebration over your scene. Voice and overlay keep
+working. Automation resumes when you pick one of Teddy's scenes again (the dance scenes or
+the ones listed in `.env`).
 
 ## 3) Run
 
@@ -245,6 +251,12 @@ See [CHANGELOG.md](CHANGELOG.md).
 ## License
 
 [MIT](LICENSE) — use it, adapt it, build your own character. 🕺
+
+**Mind the dependency licenses:** this repository's code is MIT, but it uses
+[`tiktok-live-connector`](https://github.com/zerodytrash/TikTok-Live-Connector), which is
+**AGPL-3.0**. The repository does not include its code (`npm install` downloads it
+separately), but anyone distributing, or offering as a service, a modified version of the
+whole should check the AGPL obligations for that part. This is not legal advice.
 
 ---
 

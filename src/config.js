@@ -22,6 +22,22 @@ export const pos = (v, def) => {
   return n > 0 ? n : def;
 };
 
+// Inteiro dentro de uma faixa; fora dela (ou não inteiro) => padrão. Contadores, portas e
+// passos da meta precisam ser inteiros: um META_STEP de 0,0000001 era "positivo", mas
+// somado à meta não mudava nada, e o laço que calcula a próxima meta nunca terminava.
+export const inteiro = (v, def, { min = 1, max = 1e9 } = {}) => {
+  const n = num(v, def);
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : def;
+};
+
+// Opção "0 desliga" com um mínimo quando ligada: 0 ou negativo desliga; um valor ligado
+// abaixo do mínimo sobe para ele (um desafio a cada 0,001 minuto viraria metralhadora).
+export const desligavel = (v, def, min) => {
+  const n = num(v, def);
+  if (n <= 0) return 0;
+  return Math.max(n, min);
+};
+
 export const ROOT_DIR = path.resolve(__dirname, '..');
 export const AUDIO_CACHE_DIR = path.join(ROOT_DIR, 'assets', 'audio', 'cache');
 
@@ -36,7 +52,7 @@ export const config = {
 
   obs: {
     host: process.env.OBS_HOST || '127.0.0.1',
-    port: pos(process.env.OBS_PORT, 4455),
+    port: inteiro(process.env.OBS_PORT, 4455, { max: 65535 }),
     password: process.env.OBS_PASSWORD || '',
     // Uma ou mais cenas de dança (separadas por vírgula). O sistema alterna
     // entre elas quando está ocioso, dando variedade ao loop.
@@ -54,7 +70,7 @@ export const config = {
   },
 
   ttsVoice: process.env.TTS_VOICE || 'pt-BR-AntonioNeural',
-  overlayPort: pos(process.env.OVERLAY_PORT, 3000),
+  overlayPort: inteiro(process.env.OVERLAY_PORT, 3000, { max: 65535 }),
   // Por segurança o overlay escuta só localmente. Se o OBS rodar em OUTRA máquina
   // da rede, defina OVERLAY_HOST=0.0.0.0 explicitamente (e saiba o que está fazendo).
   overlayHost: process.env.OVERLAY_HOST || '127.0.0.1',
@@ -69,43 +85,43 @@ export const config = {
   thankFollows: bool(process.env.THANK_FOLLOWS, true),
   thankLikes: bool(process.env.THANK_LIKES, false),
   // Likes que UMA pessoa precisa acumular para disparar o moonwalk
-  likesThreshold: pos(process.env.LIKES_THRESHOLD, 50),
+  likesThreshold: inteiro(process.env.LIKES_THRESHOLD, 50),
   // Loga CADA like recebido (diagnóstico) — desligue depois de testar
   likesDebug: bool(process.env.LIKES_DEBUG, false),
 
   // Boas-vindas a quem entra na sala: agradecer só 1 a cada N entradas
   // (lives movimentadas têm MUITAS entradas). 0 desliga as boas-vindas.
-  welcomeEvery: num(process.env.WELCOME_EVERY, 10),
+  welcomeEvery: inteiro(process.env.WELCOME_EVERY, 10, { min: 0 }),
 
   // Limiar de coins entre presente pequeno e grande
   bigGiftCoins: 100,
 
   // Alternar entre as cenas de dança a cada N segundos quando ocioso (0 desliga)
-  danceRotateSeconds: num(process.env.DANCE_ROTATE_SECONDS, 25),
+  danceRotateSeconds: desligavel(process.env.DANCE_ROTATE_SECONDS, 25, 5),
 
   // Descarta boas-vindas (entrada) se já houver esta qtde de itens esperando na fila
   // (evita "fulano entrou" atrasado quando entra muita gente de uma vez). 0 = nunca descarta.
-  queueDropWelcomeAfter: num(process.env.QUEUE_DROP_WELCOME_AFTER, 3),
+  queueDropWelcomeAfter: inteiro(process.env.QUEUE_DROP_WELCOME_AFTER, 3, { min: 0 }),
 
   // Falas de engajamento: se ninguém interagir por N segundos, o Teddy puxa papo (0 desliga)
-  idlePromptSeconds: num(process.env.IDLE_PROMPT_SECONDS, 40),
+  idlePromptSeconds: desligavel(process.env.IDLE_PROMPT_SECONDS, 40, 10),
 
   // Comemora ao bater cada múltiplo de N espectadores na sala (0 desliga)
-  milestoneEvery: num(process.env.MILESTONE_EVERY, 10),
+  milestoneEvery: inteiro(process.env.MILESTONE_EVERY, 10, { min: 0 }),
 
   // ===== Meta da live (barra de progresso no overlay) =====
   meta: {
     // O que a meta conta: "followers" (novos seguidores da live), "coins" (presentes) ou "off"
     type: (process.env.META_TYPE || 'followers').toLowerCase(),
-    target: pos(process.env.META_TARGET, 5),
+    target: inteiro(process.env.META_TARGET, 5),
     // Quando bate, a próxima meta sobe este tanto (o progresso acumulado continua)
-    step: pos(process.env.META_STEP, 5),
+    step: inteiro(process.env.META_STEP, 5),
   },
 
   // ===== Desafio-relâmpago (o 1º a mandar o gatilho no chat vence) =====
   challenge: {
-    everyMin: num(process.env.CHALLENGE_EVERY_MIN, 6), // 0 desliga
-    windowSec: pos(process.env.CHALLENGE_WINDOW_SEC, 90),
+    everyMin: desligavel(process.env.CHALLENGE_EVERY_MIN, 6, 1), // 0 desliga
+    windowSec: inteiro(process.env.CHALLENGE_WINDOW_SEC, 90, { min: 10, max: 3600 }),
   },
 
   // ===== IA local (Ollama) =====
@@ -113,15 +129,15 @@ export const config = {
     enabled: bool(process.env.LLM_ENABLED, false),
     host: process.env.LLM_HOST || 'http://localhost:11434',
     model: process.env.LLM_MODEL || 'qwen2.5:7b-instruct',
-    timeoutMs: pos(process.env.LLM_TIMEOUT_MS, 8000),
+    timeoutMs: inteiro(process.env.LLM_TIMEOUT_MS, 8000, { min: 500, max: 120000 }),
     // Usar a IA para gerar as frases de agradecimento (com fallback nas listas fixas)
     phrases: bool(process.env.LLM_PHRASES, true),
     // Teddy responder comentários do chat por voz
     comments: bool(process.env.LLM_COMMENTS, true),
     // Responder só 1 a cada N comentários (chat costuma ser intenso)
-    commentEvery: pos(process.env.LLM_COMMENT_EVERY, 4),
+    commentEvery: inteiro(process.env.LLM_COMMENT_EVERY, 4),
     // Com público pequeno (espectadores <= este valor) responde TODO comentário (1 a cada 1)
-    commentBusyViewers: num(process.env.LLM_COMMENT_BUSY_VIEWERS, 20),
+    commentBusyViewers: inteiro(process.env.LLM_COMMENT_BUSY_VIEWERS, 20, { min: 0 }),
     // Mantém o modelo carregado no Ollama por este tempo (evita recarregar/cold start)
     keepAlive: process.env.LLM_KEEP_ALIVE || '30m',
   },

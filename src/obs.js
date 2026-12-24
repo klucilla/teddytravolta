@@ -5,34 +5,61 @@ import OBSWebSocket from 'obs-websocket-js';
 import { config, log } from './config.js';
 
 const RECONNECT_MS = 5000;
+// Prazo de cada operação no OBS. Sem ele, um OBS que aceitava a conexão mas não respondia
+// travava a inicialização inteira: o overlay subia, mas o TikTok nunca era monitorado.
+const OBS_TIMEOUT_MS = 5000;
+
+function comPrazo(promessa, ms, oque) {
+  let timer;
+  const limite = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${oque}: sem resposta em ${ms / 1000}s`)), ms);
+  });
+  return Promise.race([promessa.finally(() => clearTimeout(timer)), limite]);
+}
 
 export class ObsController {
-  constructor() {
-    this.obs = new OBSWebSocket();
+  /**
+   * @param {{ obs?: object }} [opcoes] obs: só para testes (conexão falsa no lugar do OBS).
+   */
+  constructor({ obs } = {}) {
+    this.obs = obs || new OBSWebSocket();
     this.connected = false;
     this.reconnectTimer = null;
     this.celebrationTimer = null;
     this.idleTimer = null;
     this.currentDance = null;
     this.stopped = false;
+    // Cena escolhida à mão no OBS (fora das cenas do Teddy): a automação de cenas pausa.
+    this.manual = false;
 
     this.obs.on('ConnectionClosed', () => {
       if (this.connected) log('obs', 'conexão perdida, tentando reconectar...');
       this.connected = false;
       this.#scheduleReconnect();
     });
+    // Acompanha a cena real do OBS, inclusive quando o operador troca à mão
+    this.obs.on('CurrentProgramSceneChanged', (ev) => this.#cenaMudou(ev?.sceneName));
+  }
+
+  /** true enquanto o operador estiver numa cena que não é do Teddy (intervalo, pausa...). */
+  get modoManual() {
+    return this.manual;
   }
 
   async connect() {
     if (this.stopped) return;
     const url = `ws://${config.obs.host}:${config.obs.port}`;
     try {
-      await this.obs.connect(url, config.obs.password || undefined);
+      await comPrazo(this.obs.connect(url, config.obs.password || undefined), OBS_TIMEOUT_MS, 'conexão com o OBS');
+      const { currentProgramSceneName } = await comPrazo(
+        this.obs.call('GetCurrentProgramScene'),
+        OBS_TIMEOUT_MS,
+        'GetCurrentProgramScene'
+      );
       this.connected = true;
       log('obs', `conectado em ${url}`);
-      const { currentProgramSceneName } = await this.obs.call('GetCurrentProgramScene');
       log('obs', `cena atual: ${currentProgramSceneName}`);
-      this.currentDance = currentProgramSceneName;
+      this.#cenaMudou(currentProgramSceneName);
       this.#startIdleRotation();
       // Se a conexão caiu no meio de uma comemoração, o timer de volta disparou com o OBS
       // fora e a cena ficou presa (com uma cena de dança só, nem o rodízio a tirava de lá).
@@ -43,6 +70,10 @@ export class ObsController {
       }
     } catch (e) {
       this.connected = false;
+      // Uma conexão que estourou o prazo pode completar depois: fecha para não ficar meia-aberta
+      Promise.resolve()
+        .then(() => this.obs.disconnect())
+        .catch(() => {});
       log('obs', `OBS indisponível (${e.message || e.code}). Sistema segue sem OBS; nova tentativa em ${RECONNECT_MS / 1000}s`);
       this.#scheduleReconnect();
     }
@@ -56,13 +87,38 @@ export class ObsController {
     }, RECONNECT_MS);
   }
 
+  // Cenas que pertencem ao Teddy: as de dança e as temporárias configuradas.
+  #cenasDoTeddy() {
+    return new Set([...config.obs.danceScenes, ...this.#cenasTemporarias()]);
+  }
+
+  // A cena do programa mudou (por nós ou pelo operador). Se é uma cena que não é do Teddy,
+  // o operador assumiu: nada de rodízio, de cena temporária nem de "voltar para a dança"
+  // até ele escolher de novo uma cena do Teddy. Antes o rodízio passava por cima da cena de
+  // intervalo em 25s. A voz e o overlay continuam funcionando no modo manual.
+  #cenaMudou(nome) {
+    if (!nome) return;
+    const manual = !this.#cenasDoTeddy().has(nome);
+    if (manual && !this.manual) {
+      log('obs', `cena "${nome}" escolhida à mão: troca automática de cenas em pausa (voz e overlay seguem)`);
+      if (this.celebrationTimer) {
+        clearTimeout(this.celebrationTimer);
+        this.celebrationTimer = null;
+      }
+    } else if (!manual && this.manual) {
+      log('obs', `cena "${nome}" é do Teddy: troca automática de cenas retomada`);
+    }
+    this.manual = manual;
+    if (!manual && config.obs.danceScenes.includes(nome)) this.currentDance = nome;
+  }
+
   async #setScene(name) {
     if (!this.connected) {
       log('obs', `(desconectado) ignorando troca para "${name}"`);
       return false;
     }
     try {
-      await this.obs.call('SetCurrentProgramScene', { sceneName: name });
+      await comPrazo(this.obs.call('SetCurrentProgramScene', { sceneName: name }), OBS_TIMEOUT_MS, `trocar para "${name}"`);
       log('obs', `cena -> ${name}`);
       return true;
     } catch (e) {
@@ -80,6 +136,7 @@ export class ObsController {
   }
 
   async #goToDance() {
+    if (this.manual) return; // o operador está no comando
     const cena = this.#pickDance();
     this.currentDance = cena;
     await this.#setScene(cena);
@@ -89,7 +146,7 @@ export class ObsController {
   #startIdleRotation() {
     if (this.idleTimer || config.danceRotateSeconds <= 0 || config.obs.danceScenes.length <= 1) return;
     this.idleTimer = setInterval(() => {
-      if (this.connected && !this.celebrationTimer) this.#goToDance();
+      if (this.connected && !this.celebrationTimer && !this.manual) this.#goToDance();
     }, config.danceRotateSeconds * 1000);
   }
 
@@ -100,6 +157,7 @@ export class ObsController {
   async showTemporary(sceneName, seconds) {
     if (!sceneName || seconds <= 0) return;
     if (!this.connected) return; // sem OBS não há cena nem rodízio para segurar
+    if (this.manual) return; // cena escolhida à mão: não sobrescreve
     // A troca pode falhar (cena renomeada/apagada no OBS), mas o timer é armado do mesmo
     // jeito: é ele que segura o rodízio de danças (#startIdleRotation). Sem isso o urso
     // trocava de coreografia no meio da fala justamente quando a cena não existia.
@@ -132,9 +190,9 @@ export class ObsController {
     if (this.celebrationTimer) clearTimeout(this.celebrationTimer);
     if (this.idleTimer) clearInterval(this.idleTimer);
     try {
-      await this.obs.disconnect();
+      await comPrazo(Promise.resolve().then(() => this.obs.disconnect()), OBS_TIMEOUT_MS, 'desconectar do OBS');
     } catch {
-      // já desconectado
+      // já desconectado ou sem resposta: o processo vai encerrar de qualquer forma
     }
   }
 }

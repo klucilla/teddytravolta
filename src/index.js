@@ -2,6 +2,7 @@
 import { config, log } from './config.js';
 import { DESAFIOS, venceuDesafio } from './desafio.js';
 import { warmup } from './llm.js';
+import { proximaMeta, quantidadeValida } from './meta.js';
 import { stopPlayback } from './player.js';
 import { cleanupOldCache } from './tts.js';
 import { ObsController } from './obs.js';
@@ -31,6 +32,11 @@ async function main() {
   let lastActivity = Date.now();
   const bump = () => { lastActivity = Date.now(); };
   const intervalos = []; // para o encerramento limpar
+
+  // A live está no ar? Com o TikTok desconectado (live encerrada, suspensa ou caída), o
+  // Teddy não puxa papo nem lança desafio: antes ele seguia falando sozinho para ninguém
+  // até alguém dar Ctrl+C. Os agradecimentos já na fila continuam.
+  let liveNoAr = false;
 
   // ===== Desafio-relâmpago: o 1º a mandar o gatilho no chat vence =====
   // A janela só abre quando o Teddy ANUNCIA (onAnnounce). Antes abria ao entrar na fila,
@@ -79,13 +85,14 @@ async function main() {
   const metaBroadcast = () => {
     if (metaAtiva) overlay.broadcast({ type: 'meta_progress', current: metaAtual, target: metaAlvo, label: metaLabel() });
   };
-  const metaAdd = (n) => {
-    if (!metaAtiva || n <= 0) return;
+  const metaAdd = (valor) => {
+    const n = quantidadeValida(valor);
+    if (!metaAtiva || n === 0) return;
     metaAtual += n;
     if (metaAtual >= metaAlvo) {
       queue.push({ type: 'meta', metaTipo: config.meta.type, alvo: metaAlvo, value: metaAtual });
       // Próxima meta sempre à frente do acumulado (um presentão pode pular várias)
-      while (metaAlvo <= metaAtual) metaAlvo += config.meta.step;
+      metaAlvo = proximaMeta(metaAlvo, metaAtual, config.meta.step);
       log('meta', `meta batida! próxima: ${metaAlvo}`);
     }
     metaBroadcast();
@@ -101,7 +108,7 @@ async function main() {
       }
       // Rede de segurança: um anúncio que nunca aconteceu não pode travar os próximos
       if (desafioPendenteDesde && Date.now() - desafioPendenteDesde > 120000) desafioPendenteDesde = 0;
-      if (desafioAtivo || desafioPendenteDesde || queue.size > 0 || queue.busy) return; // só em momento tranquilo
+      if (!liveNoAr || desafioAtivo || desafioPendenteDesde || queue.size > 0 || queue.busy) return; // só em momento tranquilo
       const d = DESAFIOS[Math.floor(Math.random() * DESAFIOS.length)];
       desafioPendenteDesde = Date.now();
       bump();
@@ -177,8 +184,19 @@ async function main() {
     const every = (tiktok.currentViewers || 0) > config.llm.commentBusyViewers ? config.llm.commentEvery : 1;
     if (commentCount % every === 0) queue.push({ type: 'comment', ...c });
   });
-  tiktok.on('connected', (info) => log('teddy', `TikTok conectado (${info.mode})`));
-  tiktok.on('disconnected', () => log('teddy', 'TikTok desconectado'));
+  tiktok.on('connected', (info) => {
+    liveNoAr = true;
+    bump(); // o ocioso conta a partir da (re)conexão, não de antes da queda
+    log('teddy', `TikTok conectado (${info.mode})`);
+  });
+  tiktok.on('disconnected', () => {
+    liveNoAr = false;
+    if (desafioAtivo) {
+      log('desafio', `cancelado: a live caiu ("${desafioAtivo.trigger}")`);
+      desafioAtivo = null;
+    }
+    log('teddy', 'TikTok desconectado: falas de engajamento e desafios em pausa até a live voltar');
+  });
 
   await tiktok.start();
   log('teddy', '✅ tudo pronto! Aguardando eventos...');
@@ -186,18 +204,24 @@ async function main() {
   // Falas de engajamento: se ninguém interagir por IDLE_PROMPT_SECONDS, o Teddy puxa papo.
   if (config.idlePromptSeconds > 0) {
     intervalos.push(setInterval(() => {
-      if (queue.size === 0 && !queue.busy && Date.now() - lastActivity >= config.idlePromptSeconds * 1000) {
+      if (liveNoAr && queue.size === 0 && !queue.busy && Date.now() - lastActivity >= config.idlePromptSeconds * 1000) {
         bump();
         queue.push({ type: 'idle' });
       }
     }, 5000));
   }
 
+  let encerrando = false;
   const shutdown = async () => {
+    if (encerrando) process.exit(1); // segundo Ctrl+C: sai na hora
+    encerrando = true;
     log('teddy', 'encerrando...');
+    // Ordem importa: primeiro para de aceitar e processar eventos, depois cala o áudio e só
+    // então desliga as integrações — senão a fila começava outra fala durante o encerramento.
+    tiktok.stop();
+    queue.stop();
     for (const t of intervalos) clearInterval(t);
     stopPlayback(); // o ffplay em andamento não pode ficar falando depois do Ctrl+C
-    tiktok.stop();
     overlay.stop();
     await obs.stop();
     process.exit(0);

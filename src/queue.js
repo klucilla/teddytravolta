@@ -1,9 +1,11 @@
 // Fila sequencial de agradecimentos: um por vez (áudio nunca sobrepõe).
 // Cada item: monta a frase -> gera/reusa TTS -> avisa (OBS/overlay) -> toca o áudio.
 import fs from 'node:fs';
-import { config, log } from './config.js';
+import path from 'node:path';
+import { AUDIO_CACHE_DIR, config, log } from './config.js';
 import { generateEngagement, generatePhrase, respondToComment } from './llm.js';
-import { audioDurationSeconds, play } from './player.js';
+import { audioDurationSeconds, ffprobeFunciona, play } from './player.js';
+import { prepararComentario } from './moderation.js';
 import { sanitizeName, synthesize, synthesizeChant } from './tts.js';
 
 const SHORT_PHRASES = [
@@ -58,6 +60,9 @@ const IDLE_PHRASES = [
 ];
 
 // Prioridade na fila: presente é o mais importante; boas-vindas o menos.
+// Presente grande (100+ coins) fica acima de tudo: antes todo presente valia 100, e uma
+// Galáxia de 1000 coins empatava com uma rosa e podia perder a vaga na fila cheia.
+const PRIORIDADE_PRESENTE_GRANDE = 110;
 const QUEUE_PRIORITY = {
   gift: 100,
   challenge_win: 96, // vencedor do desafio: anunciar rápido, senão perde a graça
@@ -88,6 +93,59 @@ const QUEUE_TTL = {
 };
 
 const MAX_QUEUE = 50;
+// Teto absoluto, só alcançável por eventos protegidos (ver protegido()).
+const MAX_QUEUE_PROTEGIDOS = 100;
+
+/** Prioridade de um evento na fila. */
+export function prioridadeDe(event) {
+  if (event.type === 'gift' && event.coins >= config.bigGiftCoins) return PRIORIDADE_PRESENTE_GRANDE;
+  return QUEUE_PRIORITY[event.type] ?? 30;
+}
+
+/**
+ * Eventos que nunca são descartados por falta de espaço: presente grande, meta batida e
+ * vencedor do desafio. Perder um deles é perder justamente o reconhecimento de quem mais
+ * contribuiu — e antes a fila cheia de rosas descartava o presentão e o card da meta.
+ */
+export function protegido(event) {
+  return (
+    event.type === 'meta' ||
+    event.type === 'challenge_win' ||
+    (event.type === 'gift' && event.coins >= config.bigGiftCoins)
+  );
+}
+
+/**
+ * Decide se um evento entra na fila cheia (pura: não loga nem mexe em nada além de items).
+ * Primeiro saem os vencidos — antes eles ocupavam vaga até a hora de pegar o próximo, e uma
+ * fila de comentários já vencidos recusava um compartilhamento válido. Cheia mesmo: sai o
+ * menos importante (entre iguais, o mais antigo) que não seja protegido, se o novo for mais
+ * importante ou protegido. Protegido sempre entra (até MAX_QUEUE_PROTEGIDOS).
+ * @returns {{ entra: boolean, removidos: object[], vencidos: object[] }}
+ */
+export function admitir(items, event, priority, agora = Date.now()) {
+  const vencidos = retirarVencidos(items, agora);
+  const removidos = [];
+  if (items.length < MAX_QUEUE) return { entra: true, removidos, vencidos };
+  const novoProtegido = protegido(event);
+  let vitima = -1;
+  for (let i = 0; i < items.length; i++) {
+    if (protegido(items[i].event)) continue;
+    if (
+      vitima === -1 ||
+      items[i].priority < items[vitima].priority ||
+      (items[i].priority === items[vitima].priority && items[i].seq < items[vitima].seq)
+    ) {
+      vitima = i;
+    }
+  }
+  if (vitima !== -1 && (items[vitima].priority < priority || novoProtegido)) {
+    removidos.push(...items.splice(vitima, 1));
+    return { entra: true, removidos, vencidos };
+  }
+  if (novoProtegido && items.length < MAX_QUEUE_PROTEGIDOS) return { entra: true, removidos, vencidos };
+  return { entra: false, removidos, vencidos };
+}
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
@@ -191,7 +249,8 @@ export function buildAnnouncement(event) {
       type: 'comment',
       big: false,
       nome,
-      commentText: event.text || '',
+      // A mesma forma que a moderação e a IA analisam: o card nunca mostra texto não moderado
+      commentText: prepararComentario(event.text),
       phrase: '', // preenchida pela IA em #process; vazia => comentário ignorado
       celebrationSeconds: 0,
       talkSeconds: 3, // cena "fala" (urso conversando)
@@ -285,12 +344,18 @@ export class ThankQueue {
   constructor({ onAnnounce, onDone } = {}) {
     this.items = [];
     this.running = false;
+    this.stopped = false;
     this.seq = 0;
     this.onAnnounce = onAnnounce || (() => {});
     this.onDone = onDone || (() => {});
   }
 
+  /**
+   * Põe um evento na fila. Devolve true se ele entrou, false se foi descartado (o motivo
+   * vai para o log) — nenhum evento some sem deixar rastro.
+   */
   push(event) {
+    if (this.stopped) return false;
     // Boas-vindas (entrada) são as menos importantes: descarta se a fila já está cheia,
     // para o Teddy não falar "fulano entrou" minutos atrasado quando entra muita gente.
     if (
@@ -299,7 +364,7 @@ export class ThankQueue {
       this.items.length >= config.queueDropWelcomeAfter
     ) {
       log('fila', `descarta boas-vindas de ${event.user} (fila cheia: ${this.items.length})`);
-      return;
+      return false;
     }
     // Um comentário pendente por pessoa: o novo substitui o antigo. Sem isso, quem manda
     // uma mensagem por segundo monopolizava a fila (comentário tem prioridade alta).
@@ -311,24 +376,29 @@ export class ThankQueue {
         log('fila', `comentário anterior de ${event.user} substituído pelo novo`);
       }
     }
-    const priority = QUEUE_PRIORITY[event.type] ?? 30;
+    const priority = prioridadeDe(event);
     // Teto de segurança: a fila nunca cresce sem limite (enxurrada de eventos).
-    // Cheia: um evento mais importante expulsa o menos importante; senão é descartado.
-    if (this.items.length >= MAX_QUEUE) {
-      let lowest = 0;
-      for (let i = 1; i < this.items.length; i++) {
-        if (this.items[i].priority < this.items[lowest].priority) lowest = i;
-      }
-      if (this.items[lowest].priority >= priority) {
-        log('fila', `cheia (${MAX_QUEUE}): descartando ${event.type} de ${event.user || ''}`);
-        return;
-      }
-      const removido = this.items.splice(lowest, 1)[0];
-      log('fila', `cheia (${MAX_QUEUE}): ${removido.event.type} sai para ${event.type} entrar`);
+    const { entra, removidos, vencidos } = admitir(this.items, event, priority);
+    for (const v of vencidos) log('fila', `vencido, descartado: ${v.event.type} de ${v.event.user || ''}`);
+    for (const r of removidos) log('fila', `cheia: ${r.event.type} de ${r.event.user || ''} sai para ${event.type} entrar`);
+    if (!entra) {
+      log('fila', `cheia (${this.items.length}): descartando ${event.type} de ${event.user || ''}`);
+      return false;
     }
     this.items.push({ event, priority, seq: this.seq++, at: Date.now() });
     log('fila', `+ ${event.type} de ${event.user || ''} (${this.items.length} na fila)`);
     this.#drain();
+    return true;
+  }
+
+  /**
+   * Encerramento: esvazia a fila e não aceita mais nada. Antes o Ctrl+C calava o áudio
+   * atual, mas a fila seguia para o próximo item enquanto o OBS desconectava, e o Teddy
+   * começava outra fala no meio do encerramento.
+   */
+  stop() {
+    this.stopped = true;
+    this.items.length = 0;
   }
 
   get size() {
@@ -351,7 +421,7 @@ export class ThankQueue {
   async #drain() {
     if (this.running) return;
     this.running = true;
-    while (this.items.length > 0) {
+    while (!this.stopped && this.items.length > 0) {
       const event = this.#takeNext();
       if (!event) break;
       try {
@@ -422,7 +492,22 @@ export class ThankQueue {
     // O card do overlay entra na mesma conta: a duração dele era só um chute do
     // buildAnnouncement, então uma frase longa da IA terminava com o card já fora da tela.
     const duracoes = [];
-    for (const f of audioFiles) duracoes.push((await audioDurationSeconds(f)) || 0);
+    for (let i = 0; i < audioFiles.length; i++) {
+      const dur = await audioDurationSeconds(audioFiles[i]);
+      // ffprobe funcionando e sem conseguir ler o arquivo = áudio corrompido. Pula em vez de
+      // "tocar" em 0,1s; se veio do cache de voz, apaga para ser gerado de novo na próxima vez.
+      if (dur === null && (await ffprobeFunciona())) {
+        const arq = audioFiles[i];
+        log('fila', `⚠ arquivo de áudio inválido, pulando: ${path.basename(arq)}`);
+        if (path.dirname(path.resolve(arq)) === path.resolve(AUDIO_CACHE_DIR)) {
+          fs.promises.unlink(arq).catch(() => {});
+        }
+        audioFiles.splice(i, 1);
+        i--;
+        continue;
+      }
+      duracoes.push(dur || 0);
+    }
     const total = duracoes.reduce((soma, d) => soma + d, 0);
     if (total > 0) {
       const camposDuracao = [
@@ -435,11 +520,14 @@ export class ThankQueue {
       }
     }
 
+    if (this.stopped) return;
     this.onAnnounce(announcement);
     try {
       // Prazo por arquivo: a duração medida + folga (sem medida, o padrão do player)
       for (let i = 0; i < audioFiles.length; i++) {
-        await play(audioFiles[i], duracoes[i] > 0 ? { maxSeconds: duracoes[i] + 5 } : {});
+        if (this.stopped) break;
+        const r = await play(audioFiles[i], duracoes[i] > 0 ? { maxSeconds: duracoes[i] + 5, esperadoSeg: duracoes[i] } : {});
+        if (!r.ok) log('fila', `⚠ áudio não tocou (${r.via}: ${r.motivo}) — anúncio de ${announcement.nome || announcement.type} saiu sem voz`);
       }
       // Sem nenhum áudio, segura um instante para o card não ser atropelado pelo próximo
       if (audioFiles.length === 0) await sleep(Math.min(announcement.overlaySeconds || 3, 4) * 1000);

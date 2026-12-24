@@ -51,7 +51,7 @@ personagem no vídeo se mexe junto com a voz — ilusão de fala estilo VTuber).
 
 ## Stack
 
-- **Node.js 20+** (ESM) · [tiktok-live-connector](https://github.com/zerodytrash/TikTok-Live-Connector) (eventos da live)
+- **Node.js 22+** (ESM) · [tiktok-live-connector](https://github.com/zerodytrash/TikTok-Live-Connector) (eventos da live)
 - **msedge-tts** — voz pt-BR gratuita (Edge TTS, sem API key)
 - **obs-websocket-js v5** — controle do OBS · **express + ws** — overlay
 - **ffmpeg/ffplay** — áudio e pós-produção de vídeo
@@ -60,7 +60,7 @@ personagem no vídeo se mexe junto com a voz — ilusão de fala estilo VTuber).
 ## Requisitos
 
 - Windows 10/11 (o player de áudio usa ffplay com fallback nativo do Windows)
-- [Node.js 20+](https://nodejs.org) (exigência da `tiktok-live-connector` 2.4)
+- [Node.js 22+](https://nodejs.org) (o Node 24 LTS é o recomendado; dependências da `tiktok-live-connector` 2.4 exigem 22+)
 - [OBS Studio 30+](https://obsproject.com) (WebSocket já vem embutido)
 - ffmpeg: `winget install Gyan.FFmpeg.Essentials`
 - *(Opcional)* [Ollama](https://ollama.com) com `ollama pull qwen2.5:7b-instruct`
@@ -114,6 +114,12 @@ copie a senha para `OBS_PASSWORD` no `.env`.
 
 > Se o OBS estiver fechado, o sistema continua funcionando (áudio + overlay) e
 > reconecta sozinho a cada 5s.
+
+**Cena escolhida à mão:** se você trocar o OBS para uma cena que não é do Teddy
+(abertura, intervalo, "volto já"), o sistema percebe e **para de trocar as cenas
+sozinho**: nada de rodízio de danças nem de comemoração por cima da sua cena. A voz e o
+overlay continuam. A automação volta quando você escolher de novo uma cena do Teddy (as
+de dança ou as listadas no `.env`).
 
 ## 3) Rode
 
@@ -236,6 +242,12 @@ Veja o [CHANGELOG.md](CHANGELOG.md).
 ## Licença
 
 [MIT](LICENSE) — use, adapte e crie o seu personagem. 🕺
+
+**Atenção às licenças das dependências:** o código deste repositório é MIT, mas ele usa a
+[`tiktok-live-connector`](https://github.com/zerodytrash/TikTok-Live-Connector), que é
+**AGPL-3.0**. O repositório não inclui o código dela (o `npm install` baixa à parte), mas
+quem distribuir ou oferecer como serviço uma versão modificada do conjunto deve conferir as
+obrigações da AGPL para essa parte. Isto não é aconselhamento jurídico.
 
 ---
 

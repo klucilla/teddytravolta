@@ -2,6 +2,57 @@
 
 **🇺🇸 English** · [🇧🇷 Português](#-português)
 
+## v1.1.2 — 2026-12-20
+
+Stabilization: the first phase of the December 2026 external audit.
+
+### Fixed
+- **Big gifts could be dropped.** Every gift had the same priority, so with a full queue a
+  1000-coin gift tied with a rose and lost its place. Big gifts (100+ coins) now come
+  first, and big gifts, goal cards and challenge winners are **never** dropped for lack of
+  space. Expired items leave the queue before admission, so they no longer take places.
+- **Voice failures counted as success.**
+  - When ffplay exited with an error, the Windows fallback player never ran.
+  - ffplay also "plays" a corrupt file in 0.1s with exit code 0. Playback that ends in
+    less than half of the measured duration now counts as a failure.
+  - Corrupt audio files are skipped, and corrupt files in the voice cache are deleted so
+    they are generated again.
+  - The startup check of ffplay got a deadline.
+- **OBS:**
+  - A scene picked by hand (break, opening) is respected. Dance rotation and
+    celebrations no longer switch over it; automation resumes when you pick one of
+    Teddy's scenes again.
+  - An OBS that accepted the connection but never answered froze startup. Every OBS call
+    now has a 5-second deadline.
+- **Live ended or dropped:** Teddy no longer keeps talking to an empty room. Idle lines
+  and flash challenges pause while TikTok is disconnected.
+- **Shutdown:** Ctrl+C could let the queue start another line while OBS was
+  disconnecting.
+- **Moderation:** the overlay card showed the full comment, while moderation and the LLM
+  only saw the first 200 characters. The card now shows exactly the moderated text.
+- **Numeric guards:**
+  - a tiny `META_STEP` (e.g. 0.0000001) made the goal loop never end;
+  - integers and ranges are now validated (ports, thresholds, windows, timeouts);
+  - "0 disables" options have a minimum when enabled;
+  - gift values from the protocol are kept finite and within range.
+- **Flash challenge:** "TEDDY123" no longer wins the TEDDY challenge; accents no longer
+  get in the way ("Trávolta" wins).
+
+### Security
+- `ws` 8.23.4 (high: memory exhaustion via automatic pong responses,
+  GHSA-37g9-w4hg-h9qr). `npm audit`: 0 vulnerabilities.
+
+### Changed
+- **Node.js 22+** is required: dependencies of `tiktok-live-connector` 2.4 require it.
+  Node 24 LTS is recommended.
+- README: a note on the AGPL-3.0 license of `tiktok-live-connector`, and a section on
+  scenes picked by hand.
+
+### Added
+- GitHub Actions CI on every push and pull request (Windows and Ubuntu, Node 22 and 24):
+  clean install, tests and `npm audit --audit-level=high`.
+- 20 new tests (45 in total).
+
 ## v1.1.1 — 2026-10-30
 
 ### Fixed
@@ -114,6 +165,58 @@ First public release.
 ---
 
 ## 🇧🇷 Português
+
+## v1.1.2 — 2026-12-20
+
+Estabilização: a primeira fase da auditoria externa de dezembro de 2026.
+
+### Corrigido
+- **Presentão podia ser descartado.** Todo presente tinha a mesma prioridade, então, com
+  a fila cheia, uma Galáxia de 1000 coins empatava com uma rosa e perdia a vaga. Agora o
+  presente grande (100+ coins) vem primeiro, e presente grande, card de meta e vencedor de
+  desafio **nunca** são descartados por falta de espaço. Os itens vencidos saem da fila
+  antes da admissão e não ocupam mais vaga.
+- **Falha de voz contava como sucesso.**
+  - Quando o ffplay saía com erro, o player de reserva do Windows nunca rodava.
+  - O ffplay também "toca" um arquivo corrompido em 0,1s com código 0. Agora, terminar em
+    menos da metade da duração medida conta como falha.
+  - Áudio corrompido é pulado, e o que estiver corrompido no cache de voz é apagado para
+    ser gerado de novo.
+  - A checagem inicial do ffplay ganhou prazo.
+- **OBS:**
+  - A cena escolhida à mão (intervalo, abertura) é respeitada. O rodízio de danças e as
+    comemorações não passam mais por cima dela; a automação volta quando você escolhe de
+    novo uma cena do Teddy.
+  - Um OBS que aceitava a conexão mas não respondia travava a inicialização. Toda chamada
+    ao OBS tem prazo de 5 segundos.
+- **Live encerrada ou caída:** o Teddy não fica mais falando sozinho para ninguém. As
+  falas de engajamento e os desafios pausam enquanto o TikTok está desconectado.
+- **Encerramento:** o Ctrl+C podia deixar a fila começar outra fala enquanto o OBS
+  desconectava.
+- **Moderação:** o card do overlay mostrava o comentário inteiro, mas a moderação e a IA
+  só viam os primeiros 200 caracteres. Agora o card mostra exatamente o texto moderado.
+- **Travas numéricas:**
+  - um `META_STEP` minúsculo (ex.: 0,0000001) fazia o laço da meta nunca terminar;
+  - agora inteiros e faixas são validados (portas, limiares, janelas, timeouts);
+  - opções "0 desliga" têm mínimo quando ligadas;
+  - os valores de presente vindos do protocolo ficam finitos e limitados.
+- **Desafio-relâmpago:** "TEDDY123" não vence mais o desafio TEDDY, e acento não atrapalha
+  ("Trávolta" vence).
+
+### Segurança
+- `ws` 8.23.4 (alta: esgotamento de memória por respostas automáticas de pong,
+  GHSA-37g9-w4hg-h9qr). `npm audit`: 0 vulnerabilidades.
+
+### Mudado
+- Exige **Node.js 22+**: as dependências da `tiktok-live-connector` 2.4 exigem. O Node 24
+  LTS é o recomendado.
+- README: nota sobre a licença AGPL-3.0 da `tiktok-live-connector` e uma seção sobre cenas
+  escolhidas à mão.
+
+### Adicionado
+- CI no GitHub Actions a cada push e pull request (Windows e Ubuntu, Node 22 e 24):
+  instalação limpa, testes e `npm audit --audit-level=high`.
+- 20 testes novos (45 no total).
 
 ## v1.1.1 — 2026-10-30
 

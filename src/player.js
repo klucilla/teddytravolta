@@ -6,16 +6,32 @@ import { spawn } from 'node:child_process';
 import { log } from './config.js';
 
 let ffplayAvailable = null;
+let falhasSeguidasFfplay = 0;
 let tocando = null; // processo tocando agora (o encerramento precisa conseguir calar)
+// Depois do stopPlayback() nada mais toca: o ffplay encerrado no Ctrl+C parecia "falha ao
+// iniciar", o reserva do PowerShell abria e repetia a fala depois do programa fechado.
+let encerrando = false;
+
+// Saída com erro antes disto = o ffplay nem começou a tocar (arquivo inválido, dispositivo
+// de áudio indisponível). Aí vale tentar o PowerShell sem risco de repetir a fala.
+const FALHOU_AO_INICIAR_MS = 1500;
+// Tantas falhas seguidas ao iniciar e o ffplay é deixado de lado de vez.
+const FALHAS_PARA_DESISTIR = 3;
 
 /**
- * Duração do áudio em segundos via ffprobe, ou null se indisponível.
+ * Duração do áudio em segundos via ffprobe; null se não conseguiu ler o arquivo, undefined se estourou o prazo.
  * Usada para manter a cena de comemoração no ar enquanto o Teddy "fala".
  */
 export function audioDurationSeconds(file) {
   return new Promise((resolve) => {
     const p = spawn('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
-    const watchdog = setTimeout(() => p.kill(), 5000);
+    // Prazo estourado devolve undefined (não sei), não null (não consegui ler): um ffprobe
+    // lento não pode fazer um arquivo de voz bom ser tratado como corrompido e apagado.
+    let estourou = false;
+    const watchdog = setTimeout(() => {
+      estourou = true;
+      p.kill();
+    }, 5000);
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.on('error', () => {
@@ -24,23 +40,62 @@ export function audioDurationSeconds(file) {
     });
     p.on('exit', (code) => {
       clearTimeout(watchdog);
+      if (estourou) return resolve(undefined);
       const dur = parseFloat(out.trim());
       resolve(code === 0 && Number.isFinite(dur) ? dur : null);
     });
   });
 }
 
-function checkFfplay() {
+// `ffplay -version` também tem prazo: se ele travasse, a primeira fala da live esperaria
+// para sempre, antes mesmo de qualquer watchdog de reprodução existir.
+let ffprobeOk = null;
+
+/**
+ * O ffprobe existe e responde? Separa "não consegui medir porque o ffprobe não está
+ * instalado" de "o ffprobe funciona e não leu este arquivo" (arquivo corrompido).
+ */
+export function ffprobeFunciona() {
+  if (ffprobeOk !== null) return Promise.resolve(ffprobeOk);
   return new Promise((resolve) => {
-    const p = spawn('ffplay', ['-version'], { stdio: 'ignore', shell: false });
-    p.on('error', () => resolve(false));
-    p.on('exit', (code) => resolve(code === 0));
+    const p = spawn('ffprobe', ['-version'], { stdio: 'ignore' });
+    const watchdog = setTimeout(() => p.kill(), 5000);
+    const fim = (ok) => {
+      clearTimeout(watchdog);
+      ffprobeOk = ok;
+      resolve(ok);
+    };
+    p.on('error', () => fim(false));
+    p.on('exit', (code) => fim(code === 0));
   });
 }
 
-// Roda um player e resolve quando ele termina — ou quando estoura o prazo (aí é encerrado).
+function checkFfplay() {
+  return new Promise((resolve) => {
+    const p = spawn('ffplay', ['-version'], { stdio: 'ignore', shell: false });
+    const watchdog = setTimeout(() => {
+      p.kill();
+      resolve(false);
+    }, 5000);
+    p.on('error', () => {
+      clearTimeout(watchdog);
+      resolve(false);
+    });
+    p.on('exit', (code) => {
+      clearTimeout(watchdog);
+      resolve(code === 0);
+    });
+  });
+}
+
+/**
+ * Roda um player e resolve com o resultado — inclusive quando estoura o prazo (aí ele é
+ * encerrado). Só rejeita se o processo nem conseguiu ser criado.
+ * @returns {Promise<{ ok: boolean, code: number|null, estourou: boolean, ms: number }>}
+ */
 function tocarCom(cmd, args, opts, prazoMs) {
   return new Promise((resolve, reject) => {
+    const inicio = Date.now();
     const p = spawn(cmd, args, { stdio: 'ignore', ...opts });
     tocando = p;
     let estourou = false;
@@ -58,9 +113,10 @@ function tocarCom(cmd, args, opts, prazoMs) {
     });
     p.on('exit', (code) => {
       fim();
+      const ms = Date.now() - inicio;
       if (estourou) log('player', `${cmd} passou de ${Math.round(prazoMs / 1000)}s e foi encerrado`);
       else if (code) log('player', `${cmd} saiu com código ${code}`);
-      resolve();
+      resolve({ ok: !estourou && code === 0, code, estourou, ms });
     });
   });
 }
@@ -94,28 +150,79 @@ function playWithPowerShell(file, prazoMs) {
 }
 
 /**
+ * Depois que o ffplay termina: vale tentar o PowerShell? Só quando ele saiu com erro logo
+ * no início (nada foi tocado). Se tocou parte e falhou, ou estourou o prazo, tentar de novo
+ * repetiria a fala no ar.
+ */
+export function deveTentarReserva(r) {
+  return !r.ok && !r.estourou && r.ms < FALHOU_AO_INICIAR_MS;
+}
+
+/**
+ * O ffplay sai com código 0 até quando não toca nada (arquivo corrompido: 0,1s e "sucesso").
+ * Se ele terminou em menos da metade da duração esperada, não tocou de verdade.
+ */
+export function terminouCedoDemais(r, esperadoSeg) {
+  return r.ok && esperadoSeg >= 1 && r.ms < esperadoSeg * 500;
+}
+
+/**
  * Toca o arquivo de áudio e só resolve quando terminar (essencial p/ fila).
  * `maxSeconds`: prazo máximo (a fila passa a duração medida + folga); sem ele, 2 minutos.
+ * `esperadoSeg`: duração medida do áudio, quando conhecida (detecta o "tocou" falso).
+ * Nunca rejeita: devolve se o áudio tocou de fato. Antes uma falha do ffplay contava como
+ * sucesso — o Teddy ficava mudo e o sistema seguia como se tivesse falado.
+ * @returns {Promise<{ ok: boolean, via: string, motivo?: string }>}
  */
-export async function play(file, { maxSeconds = 120 } = {}) {
+export async function play(file, { maxSeconds = 120, esperadoSeg = 0 } = {}) {
+  if (encerrando) return { ok: false, via: 'nenhum', motivo: 'encerrando' };
   const prazoMs = Math.max(1, maxSeconds) * 1000;
   if (ffplayAvailable === null) {
     ffplayAvailable = await checkFfplay();
     log('player', ffplayAvailable ? 'usando ffplay' : 'ffplay não encontrado, usando PowerShell MediaPlayer');
   }
   if (ffplayAvailable) {
+    let r = null;
     try {
-      await playWithFfplay(file, prazoMs);
-      return;
+      r = await playWithFfplay(file, prazoMs);
     } catch (e) {
-      log('player', `ffplay falhou (${e.message}), tentando PowerShell`);
+      log('player', `ffplay não pôde ser iniciado (${e.message}); passando a usar o PowerShell`);
       ffplayAvailable = false;
     }
+    if (r && terminouCedoDemais(r, esperadoSeg)) {
+      log('player', `ffplay terminou em ${(r.ms / 1000).toFixed(1)}s um áudio de ${esperadoSeg.toFixed(1)}s: não tocou`);
+      r = { ...r, ok: false };
+    }
+    if (r) {
+      if (r.ok) {
+        falhasSeguidasFfplay = 0;
+        return { ok: true, via: 'ffplay' };
+      }
+      // Encerrado no Ctrl+C: não é falha do ffplay e não conta para deixá-lo de lado
+      if (encerrando) return { ok: false, via: 'nenhum', motivo: 'encerrando' };
+      if (!deveTentarReserva(r)) {
+        return { ok: false, via: 'ffplay', motivo: r.estourou ? 'prazo estourado' : `saiu com código ${r.code}` };
+      }
+      if (++falhasSeguidasFfplay >= FALHAS_PARA_DESISTIR) {
+        log('player', `ffplay falhou ${falhasSeguidasFfplay} vezes seguidas ao iniciar; passando a usar o PowerShell`);
+        ffplayAvailable = false;
+      } else {
+        log('player', 'ffplay falhou ao iniciar; tentando o PowerShell');
+      }
+    }
   }
-  await playWithPowerShell(file, prazoMs);
+  if (encerrando) return { ok: false, via: 'nenhum', motivo: 'encerrando' };
+  try {
+    const r = await playWithPowerShell(file, prazoMs);
+    if (r.ok) return { ok: true, via: 'powershell' };
+    return { ok: false, via: 'powershell', motivo: r.estourou ? 'prazo estourado' : `saiu com código ${r.code}` };
+  } catch (e) {
+    return { ok: false, via: 'powershell', motivo: e.message };
+  }
 }
 
 /** Interrompe o áudio em andamento (usado no encerramento). */
 export function stopPlayback() {
+  encerrando = true;
   if (tocando) tocando.kill();
 }

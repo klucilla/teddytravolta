@@ -21,6 +21,9 @@ const RECONEXAO_MAX_MS = 60000;
 // o nome novo e cai no antigo, e test/tiktok-mapeamento.test.js confere contra o esquema
 // instalado.
 
+// Inteiro dentro de [1, max]; ausente, não finito ou fora da faixa => 1 ou max.
+const faixa = (n, min, max) => (Number.isFinite(n) && n >= min ? Math.min(Math.floor(n), max) : min);
+
 /** Nome de exibição de quem gerou o evento. */
 export function nomeDe(user) {
   return user?.nickname || user?.displayId || user?.uniqueId || 'amigo';
@@ -40,8 +43,10 @@ export function normalizarPresente(data) {
   // (repeatEnd). Sem isso, um combo de 10 rosas virava uns 11 agradecimentos.
   const emSequencia = tipo === 1 || g.combo === true;
   if (emSequencia && !data.repeatEnd) return null;
-  const repeat = Number(data.repeatCount) || 1;
-  const valor = Number(g.diamondCount ?? data.diamondCount) || 1;
+  // Faixa de segurança: um valor não finito ou absurdo vindo do protocolo não pode chegar
+  // à meta (que soma coins) nem ao card.
+  const repeat = faixa(Number(data.repeatCount), 1, 10000);
+  const valor = faixa(Number(g.diamondCount ?? data.diamondCount), 1, 1000000);
   return {
     user: nomeDe(data.user),
     id: idDe(data.user),

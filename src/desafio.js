@@ -18,9 +18,10 @@ export function venceuDesafio(texto, gatilho) {
   if (!g) return false;
 
   if (/\p{L}/u.test(g)) {
-    // Gatilho de palavra: compara só as letras (ignora espaço, pontuação e emoji)
-    const letras = (s) => s.toLowerCase().replace(/[^\p{L}]/gu, '');
-    return letras(t) === letras(g);
+    // Gatilho de palavra: ignora espaço, pontuação e símbolos (emoji inclusive), mas não
+    // letras nem dígitos — "teddy!!!" vale, "TEDDY123" e "oi teddy" não.
+    const essencia = (s) => s.normalize('NFKD').toLowerCase().replace(/[\s\p{P}\p{S}\p{M}\u200D]/gu, '');
+    return essencia(t) === essencia(g);
   }
 
   // Gatilho de emoji: o comentário precisa ser só esse emoji, uma ou mais vezes
