@@ -232,12 +232,17 @@ As opções documentadas como "0 desliga" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS
 ## Testes
 
 ```powershell
-npm test              # testes automáticos: formato dos eventos, moderação, fila, desafio
+npm run verificar     # tudo: lint + checagem de tipos + testes (o mesmo que o CI roda)
+npm test              # só os testes automáticos
+npm run lint          # ESLint
+npm run check:tipos   # checagem de tipos do JavaScript (via JSDoc, com TypeScript)
 ```
 
 O `npm test` monta os eventos da live a partir do esquema **instalado** da
-`tiktok-live-connector` e falha se ele tiver mudado. Rode depois de qualquer
-atualização de dependências: o simulador não percebe esse tipo de quebra.
+`tiktok-live-connector` e falha se ele tiver mudado, e também cria a **conexão real** da
+biblioteca (sem rede). Rode depois de qualquer atualização de dependências: o simulador
+não percebe esse tipo de quebra. Há ainda cenários de ponta a ponta (rajada de presentes,
+desafio, troca de live, 8 horas de eventos) com a voz e o OBS simulados em memória.
 
 Testes manuais, módulo por módulo:
 

@@ -105,7 +105,7 @@ export function cleanLine(raw) {
     // lia o raciocínio em voz alta. Bloco sem fechamento (resposta cortada) também.
     .replace(/<think>[\s\S]*?(<\/think>|$)/gi, ' ')
     .replace(/<\/?[^>]+>/g, ' ') // outras tags eventuais
-    .replace(/[\p{Extended_Pictographic}\u200D\uFE0F]/gu, '') // o TTS soletraria o emoji
+    .replace(/\p{Extended_Pictographic}|\u200D|\uFE0F/gu, '') // o TTS soletraria o emoji
     .replace(/[*_#`~]/g, '') // markdown no meio da frase
     .replace(/[\r\n]+/g, ' ')
     .replace(/^["'`*]+|["'`*]+$/g, '')

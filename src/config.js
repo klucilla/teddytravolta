@@ -161,6 +161,7 @@ export const config = {
 
 // Caracteres de controle (quebra de linha, escape de terminal) vindos do chat ou de apelidos
 // bagunçavam o console e podiam forjar linhas falsas de log.
+// eslint-disable-next-line no-control-regex -- remover caracteres de controle é o objetivo
 const CONTROLE_RE = /[\u0000-\u001F\u007F-\u009F]/g;
 
 export function log(scope, ...args) {

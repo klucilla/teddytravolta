@@ -1,6 +1,6 @@
 {
   "name": "teddy-travolta-live",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Live interativa para TikTok com o urso Teddy estilo Saturday Night Fever",
   "type": "module",
   "main": "src/index.js",
@@ -8,6 +8,9 @@
     "start": "node src/index.js",
     "simulador": "node src/index.js --simulator",
     "test": "node --test",
+    "lint": "eslint .",
+    "check:tipos": "tsc -p jsconfig.json",
+    "verificar": "npm run lint && npm run check:tipos && npm test",
     "test:tiktok": "node src/tiktok.js",
     "test:tts": "node src/tts.js",
     "test:queue": "node src/queue.js",
@@ -25,6 +28,11 @@
     "ws": "^8.23.4"
   },
   "devDependencies": {
-    "tiktok-live-proto": "0.2.3"
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.12",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "tiktok-live-proto": "0.2.3",
+    "typescript": "7.1.2"
   }
 }

@@ -9,7 +9,7 @@ import { proximaMeta, quantidadeValida } from '../src/meta.js';
 import { prepararComentario, textoBloqueado } from '../src/moderation.js';
 import { ObsController } from '../src/obs.js';
 import { deveTentarReserva, terminouCedoDemais } from '../src/player.js';
-import { ThankQueue, admitir, buildAnnouncement, prioridadeDe } from '../src/queue.js';
+import { ThankQueue, admitir, buildAnnouncement, prioridadeDe, retirarVencidos } from '../src/queue.js';
 import { normalizarPresente } from '../src/tiktok.js';
 
 // ---------- fila: presentes, eventos protegidos e vencidos (A01, M09) ----------
@@ -63,6 +63,13 @@ test('comentários vencidos saem antes da admissão e não bloqueiam um share v�
   assert.equal(r.entra, true);
   assert.equal(r.vencidos.length, 50);
   assert.equal(items.length, 0);
+});
+
+test('vencedor do desafio é protegido: não vence o prazo na fila', () => {
+  const items = [item({ type: 'challenge_win', user: 'Luna' }, 600), item({ type: 'join', user: 'X' }, 600)];
+  const vencidos = retirarVencidos(items, 1_000_000);
+  assert.deepEqual(vencidos.map((v) => v.event.type), ['join']);
+  assert.equal(items[0].event.type, 'challenge_win');
 });
 
 test('fila encerrada não aceita mais nada (M04)', () => {

@@ -2,6 +2,46 @@
 
 **🇺🇸 English** · [🇧🇷 Português](#-português)
 
+## v1.2.1 — 2026-12-20
+
+Architecture and quality: the third phase of the December 2026 external audit.
+
+### Fixed
+- **Critical: the real live crashed on connect.** `tiktok-live-connector` 2.4 requires
+  the options object in its constructor, and without it the connection threw a
+  `TypeError` before reaching TikTok. That had been the case since the library update of
+  July 21, 2026, because every test used a fake connection. The type check found it; a
+  test now creates the library's real connection, without network.
+- Protected events (big gift, goal, challenge winner) no longer expire in the queue.
+
+### Changed
+- **Queue priority order (changes the documented order).** The challenge winner and the
+  goal card used to sit below small gifts. After a burst of roses, the goal card came
+  minutes later, and the challenge winner expired in the queue without being announced.
+  New order: big gift (110) > challenge winner (106) > goal (104) > small gift (100) >
+  milestone (90) > comment (80)… In practice, a goal card (every 5 followers by default)
+  now jumps ahead of the small-gift thank-yous already waiting.
+- The wiring between events, session, queue, overlay and OBS moved out of `index.js` into
+  `orquestracao.js`, and it is now tested with exact events (the simulator is too random
+  to prove it).
+- The live logic (goal, flash challenge, "already thanked" lists, counters, room switch)
+  moved out of `index.js` into `sessao.js`, a pure class with an injectable clock. It
+  now has tests; before, it had none.
+- `queue.js` was split into `frases.js` (lines and announcement building) and
+  `fila-politica.js` (priority, expiry, admission).
+- `tiktok.js` was split into `tiktok-normalizar.js` (event normalization and the real
+  connection) and `simulador.js`.
+- The "already thanked" lists have a memory cap (50,000 people per list).
+
+### Added
+- **ESLint 10** and **JavaScript type checking with TypeScript 7** (via JSDoc). Lint is
+  clean and there are 0 type errors; both run in CI.
+- `npm run verificar` (lint + types + tests), `npm run lint`, `npm run check:tipos`.
+- End-to-end regression scenarios: a burst of roses before a big gift, a burst of 200
+  gifts, a challenge from start to finish, a live switch, and 8 hours of events without
+  unbounded memory growth.
+- 25 new tests (90 in total).
+
 ## v1.2.0 — 2026-12-20
 
 Robustness: the second phase of the December 2026 external audit.
@@ -219,6 +259,48 @@ First public release.
 ---
 
 ## 🇧🇷 Português
+
+## v1.2.1 — 2026-12-20
+
+Arquitetura e qualidade: a terceira fase da auditoria externa de dezembro de 2026.
+
+### Corrigido
+- **Crítico: a live real quebrava ao conectar.** A `tiktok-live-connector` 2.4 exige o
+  objeto de opções no construtor, e sem ele a conexão lançava `TypeError` antes de chegar
+  ao TikTok. Era assim desde a atualização da biblioteca, em 21/07/2026, porque todos os
+  testes usavam uma conexão falsa. A checagem de tipos encontrou o problema; agora um
+  teste cria a conexão real da biblioteca, sem rede.
+- Eventos protegidos (presentão, meta, vencedor do desafio) não vencem mais o prazo na
+  fila.
+
+### Mudado
+- **Ordem de prioridade da fila (muda a ordem documentada).** O vencedor do desafio e o
+  card da meta ficavam abaixo do presente pequeno. Depois de uma rajada de rosas, o card da
+  meta saía minutos depois, e o vencedor do desafio vencia o prazo na fila sem ser
+  anunciado. Nova ordem: presente grande (110) > vencedor do desafio (106) > meta (104) >
+  presente pequeno (100) > marco (90) > comentário (80)… Na prática, um card de meta (a
+  cada 5 seguidores, no padrão) passa na frente dos agradecimentos de presente pequeno que
+  já estavam esperando.
+- A ligação entre eventos, sessão, fila, overlay e OBS saiu do `index.js` para o
+  `orquestracao.js`, e agora é testada com eventos exatos (o simulador é aleatório demais
+  para provar isso).
+- A lógica da live (meta, desafio-relâmpago, listas de "já agradecidos", contadores,
+  troca de sala) saiu do `index.js` para o `sessao.js`, uma classe pura com relógio
+  injetável. Agora ela tem testes; antes não tinha nenhum.
+- O `queue.js` foi dividido em `frases.js` (frases e montagem do anúncio) e
+  `fila-politica.js` (prioridade, validade, admissão).
+- O `tiktok.js` foi dividido em `tiktok-normalizar.js` (normalização dos eventos e
+  conexão real) e `simulador.js`.
+- As listas de "já agradecidos" têm teto de memória (50 mil pessoas por lista).
+
+### Adicionado
+- **ESLint 10** e **checagem de tipos do JavaScript com TypeScript 7** (via JSDoc). O lint
+  está limpo e há 0 erros de tipo; os dois rodam no CI.
+- `npm run verificar` (lint + tipos + testes), `npm run lint`, `npm run check:tipos`.
+- Cenários de regressão de ponta a ponta: rajada de rosas antes de um presentão, rajada de
+  200 presentes, desafio do começo ao fim, troca de live e 8 horas de eventos sem a
+  memória crescer sem limite.
+- 25 testes novos (90 no total).
 
 ## v1.2.0 — 2026-12-20
 

@@ -11,7 +11,9 @@ import { textoBloqueado } from './moderation.js';
 // Emoji "de verdade": pictogramas, bandeiras, tons de pele e os conectores de sequência
 // (ZWJ, seletor de variação, keycap). Não usar \p{Emoji_Component}: ele inclui os dígitos
 // 0-9, # e * (por causa dos keycaps) e apagava "DiscoFan42" -> "DiscoFan".
-const EMOJI_RE = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u{1F3FB}-\u{1F3FF}\u200D\uFE0E\uFE0F\u20E3]/gu;
+// Os conectores (ZWJ, seletores de variação, keycap) ficam fora da classe: dentro dela eles se
+// "grudam" no caractere vizinho e a regex fica enganosa de ler.
+const EMOJI_RE = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u{1F3FB}-\u{1F3FF}]|\u200D|\uFE0E|\uFE0F|\u20E3/gu;
 const URL_RE = /https?:\/\/\S+|www\.\S+/gi;
 
 // Edge TTS é serviço de rede e o msedge-tts não tem timeout próprio: uma conexão pendurada
@@ -281,7 +283,7 @@ function concatMp3(files, output) {
     });
     p.on('exit', (code) => {
       clearTimeout(watchdog);
-      if (code === 0) resolve();
+      if (code === 0) resolve(undefined);
       else reject(new Error(`ffmpeg saiu com código ${code}`));
     });
   });

@@ -26,7 +26,7 @@ export function venceuDesafio(texto, gatilho) {
 
   // Gatilho de emoji: o comentário precisa ser só esse emoji, uma ou mais vezes
   // (seletor de variação, ZWJ e tom de pele não contam)
-  const ruido = /[\s︎️‍\u{1F3FB}-\u{1F3FF}]/gu;
+  const ruido = /\s|\uFE0E|\uFE0F|\u200D|[\u{1F3FB}-\u{1F3FF}]/gu;
   const semRuido = t.replace(ruido, '');
   const alvo = g.replace(ruido, '');
   return semRuido.length > 0 && semRuido.split(alvo).every((parte) => parte === '');

@@ -80,6 +80,7 @@ const COMENTARIO_MAX = 200;
 export function prepararComentario(texto) {
   const limpo = String(texto || '')
     .replace(/[\r\n\t]+/g, ' ')
+    // eslint-disable-next-line no-control-regex -- remover caracteres de controle é o objetivo
     .replace(/[\u0000-\u001F\u007F]/g, '')
     .replace(/\s+/g, ' ')
     .trim();

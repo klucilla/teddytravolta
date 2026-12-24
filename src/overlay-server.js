@@ -35,7 +35,7 @@ export function mesmaOrigem(origin, host) {
  */
 export function tokenValido(urlRequisicao, esperado) {
   if (!esperado) return true;
-  let recebido = '';
+  let recebido;
   try {
     recebido = new URL(urlRequisicao || '/', 'http://localhost').searchParams.get('token') || '';
   } catch {
@@ -119,7 +119,7 @@ export class OverlayServer {
         if (config.overlayHost !== '127.0.0.1' && config.overlayHost !== 'localhost' && !config.overlayToken) {
           log('overlay', '⚠ overlay aberto para a rede sem OVERLAY_TOKEN: qualquer máquina da rede pode ver os eventos');
         }
-        resolve();
+        resolve(undefined);
       });
     });
   }

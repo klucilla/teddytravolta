@@ -240,12 +240,17 @@ Options documented as "0 disables" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS`,
 ## Tests
 
 ```powershell
-npm test              # automated tests: event format, moderation, queue, challenge
+npm run verificar     # everything: lint + type check + tests (the same as CI)
+npm test              # automated tests only
+npm run lint          # ESLint
+npm run check:tipos   # JavaScript type check (JSDoc, via TypeScript)
 ```
 
 `npm test` builds the live events from the **installed** `tiktok-live-connector`
-schema and fails if it has changed. Run it after any dependency update: the simulator
-can't catch that kind of breakage.
+schema and fails if it has changed, and it also creates the library's **real
+connection** (no network). Run it after any dependency update: the simulator can't catch
+that kind of breakage. There are also end-to-end scenarios (gift burst, challenge, live
+switch, 8 hours of events) with voice and OBS simulated in memory.
 
 Manual tests, one module at a time:
 

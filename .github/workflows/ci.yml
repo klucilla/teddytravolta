@@ -28,6 +28,10 @@ jobs:
           cache: npm
       - name: Instalação limpa
         run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Checagem de tipos (JSDoc)
+        run: npm run check:tipos
       - name: Testes
         run: npm test
       - name: Dependências sem vulnerabilidade alta ou crítica

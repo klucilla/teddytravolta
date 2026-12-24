@@ -19,7 +19,7 @@ function comPrazo(promessa, ms, oque) {
 
 export class ObsController {
   /**
-   * @param {{ obs?: object }} [opcoes] obs: só para testes (conexão falsa no lugar do OBS).
+   * @param {{ obs?: any }} [opcoes] obs: só para testes (conexão falsa no lugar do OBS).
    */
   constructor({ obs } = {}) {
     this.obs = obs || new OBSWebSocket();

@@ -7,7 +7,9 @@ import { mock, test } from 'node:test';
 import * as proto from 'tiktok-live-proto/v3';
 import { config } from '../src/config.js';
 import {
+  OPCOES_CONEXAO,
   TikTokSource,
+  criarConexaoReal,
   normalizarComentario,
   normalizarEspectadores,
   normalizarLikes,
@@ -76,12 +78,13 @@ test('formato antigo (2.1.0, campos achatados) continua funcionando', () => {
   assert.equal(normalizarLikes({ user, likeCount: 7 }).count, 7);
 });
 
-test('a conexão REAL da biblioteca é criada sem erro com as opções (sem rede)', async () => {
-  const { TikTokLiveConnection } = await import('tiktok-live-connector');
-  assert.throws(() => new TikTokLiveConnection('teddy_teste'), TypeError, 'a 2.4 exige o objeto de opções');
-  const c = new TikTokLiveConnection('teddy_teste', { processInitialData: true, fetchRoomInfoOnConnect: true });
+test('a conexão REAL da biblioteca é criada sem erro (sem rede: só monta o objeto)', async () => {
+  // Pegaria o TypeError de 21/07/2026: a 2.4 exige o objeto de opções no construtor
+  const c = await criarConexaoReal('teddy_teste');
   assert.equal(typeof c.connect, 'function');
-  assert.equal(c.options.processInitialData, true);
+  assert.equal(typeof c.on, 'function');
+  assert.equal(c.options.processInitialData, OPCOES_CONEXAO.processInitialData);
+  assert.equal(c.options.fetchRoomInfoOnConnect, true);
 });
 
 // ---------- conexão (com uma conexão falsa no lugar da biblioteca) ----------
