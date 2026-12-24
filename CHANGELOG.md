@@ -49,6 +49,15 @@ by default** and are turned on in `.env`. Full guide:
   `TEDDY_DADOS_DIR` changes. It keeps live data out of Git and cloud backups.
 - Documentation: an extra-features guide, a privacy notice (LGPD/GDPR) with a ready-made
   text for your bio, and the new options in `.env.example`.
+- **`THIRD_PARTY_NOTICES.md`**: licenses of every dependency and external tool, with a
+  highlighted section on what the **AGPL-3.0** of `tiktok-live-connector` means in
+  practice. The project itself stays MIT.
+- README (English and Portuguese) reviewed end to end:
+  - updated architecture diagram and a "returning viewer" reaction;
+  - new troubleshooting rows (memory on old Node, panel port in use, clips without
+    recording);
+  - `OVERLAY_TOKEN` recommended when using `OVERLAY_HOST`.
+- SECURITY.md: notes on the operator panel and the local data folder.
 
 ### Changed
 - `index.js` now uses a reusable assembly (`teddy.js`), which the rehearsal studio shares.
@@ -370,6 +379,15 @@ Funcionalidades novas: a quarta fase da auditoria externa de dezembro de 2026. T
   nuvem.
 - Documentação: guia das funcionalidades extras, aviso de privacidade (LGPD) com um texto
   pronto para a bio e as opções novas no `.env.example`.
+- **`THIRD_PARTY_NOTICES.md`**: licenças de cada dependência e ferramenta externa, com uma
+  seção em destaque sobre o que a **AGPL-3.0** da `tiktok-live-connector` significa na
+  prática. O projeto continua MIT.
+- README (inglês e português) revisado de ponta a ponta:
+  - diagrama de arquitetura atualizado e a reação "quem volta";
+  - linhas novas em solução de problemas (memória em Node antigo, porta do painel ocupada,
+    cortes sem gravação);
+  - `OVERLAY_TOKEN` recomendado ao usar `OVERLAY_HOST`.
+- SECURITY.md: notas sobre o painel do operador e a pasta de dados local.
 
 ### Alterado
 - O `index.js` passou a usar uma montagem reutilizável (`teddy.js`), que o estúdio de

@@ -13,7 +13,7 @@ async function main() {
   log('teddy', '🕺🐻 Teddy Travolta Live iniciando...');
   log('teddy', `modo: ${config.simulator ? 'SIMULADOR' : `live de @${config.tiktokUsername}`}`);
   const extras = extrasLigadas();
-  if (extras.length > 0) log('teddy', `funcionalidades extras ligadas: ${extras.join(', ')}`);
+  if (extras.length > 0) log('teddy', `funcionalidades extras pedidas no .env: ${extras.join(', ')} (cada uma avisa abaixo se ligou)`);
 
   const teddy = await iniciarTeddy();
 

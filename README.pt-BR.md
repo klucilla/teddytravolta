@@ -26,9 +26,9 @@ Um urso de pelúcia estilo *Saturday Night Fever* dança numa boate anos 70 e:
 ## Como funciona
 
 ```
-TikTok Live ──► tiktok.js ──► queue.js (fila com prioridade) ──┬─► TTS + áudio (Edge TTS)
-   (eventos)                  presente > comentário > share...  ├─► OBS (troca de cenas)
-                                                                └─► Overlay (cards/metas)
+TikTok Live ──► tiktok.js ──► orquestracao.js ──► queue.js ──┬─► TTS + áudio (Edge TTS)
+(eventos)       (normaliza)   (sessão, meta,      (fila com  ├─► OBS (troca de cenas)
+                              desafio, extras)    prioridade)└─► Overlay (cards/metas)
 ```
 
 Tudo passa por uma **fila sequencial**: um agradecimento por vez, os áudios nunca se
@@ -44,6 +44,7 @@ personagem no vídeo se mexe junto com a voz — ilusão de fala estilo VTuber).
 | 🔁 Compartilhamento | Brinde de martini na cena do bar |
 | ❤️ Rajada de likes | Moonwalk |
 | 👋 Entrada na sala | Boas-vindas (com freio configurável) |
+| 🔂 Quem volta *(opcional, por adesão)* | "Olha quem voltou pra pista! Terceira noite!" (para quem mandou `!lembrar`) |
 | 👥 Marcos de audiência | "Já somos X na pista!" |
 | 😴 Ninguém interagindo | O Teddy puxa papo sozinho (IA) |
 | 🎯 Meta da live batida | Comemoração + barra de progresso no overlay |
@@ -56,11 +57,12 @@ personagem no vídeo se mexe junto com a voz — ilusão de fala estilo VTuber).
 - **obs-websocket-js v5** — controle do OBS · **express + ws** — overlay
 - **ffmpeg/ffplay** — áudio e pós-produção de vídeo
 - **Ollama** *(opcional)* — IA local para frases variadas e respostas ao chat
+- **node:sqlite** *(embutido no Node, opcional)* — memória de espectadores, sem instalar nada
 
 ## Requisitos
 
 - Windows 10/11 (o player de áudio usa ffplay com fallback nativo do Windows)
-- [Node.js 22+](https://nodejs.org) (o Node 24 LTS é o recomendado; dependências da `tiktok-live-connector` 2.4 exigem 22+)
+- [Node.js 22+](https://nodejs.org) (o Node 24 LTS é o recomendado; dependências da `tiktok-live-connector` 2.4 exigem 22+; a memória de espectadores, opcional, exige 22.13+)
 - [OBS Studio 30+](https://obsproject.com) (WebSocket já vem embutido)
 - ffmpeg: `winget install Gyan.FFmpeg.Essentials`
 - *(Opcional)* [Ollama](https://ollama.com) com `ollama pull qwen2.5:7b-instruct`
@@ -226,7 +228,9 @@ As opções documentadas como "0 desliga" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS
   comercial) ou use royalty-free (Pixabay Music).
 - **Local por padrão:** o servidor do overlay escuta só em `127.0.0.1` (defina
   `OVERLAY_HOST` apenas se o OBS rodar em outra máquina da sua rede), e o WebSocket
-  dele só aceita a própria página do overlay, não outros sites abertos no navegador. **Nunca
+  dele só aceita a própria página do overlay, não outros sites abertos no navegador (se usar
+  `OVERLAY_HOST`, defina também `OVERLAY_TOKEN`). O painel do operador fica sempre em
+  `127.0.0.1`, com senha. **Nunca
   exponha o WebSocket do OBS (porta 4455) à internet**, e mantenha seu `.env`
   privado — ele guarda a senha do OBS. Veja o [SECURITY.md](SECURITY.md).
 - **Privacidade (LGPD):** a voz é gerada pelo Edge TTS, um serviço da Microsoft, então as
@@ -252,6 +256,9 @@ As opções documentadas como "0 desliga" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS
 | Likes não disparam o moonwalk | Até a v1.0.0 cada lote de likes contava como 1 (atualize). O TikTok também envia likes de forma imprevisível, e o acúmulo por pessoa zera após 5 min sem curtir; por isso o moonwalk também entra no rodízio de danças |
 | Na live real o Teddy não responde o chat, agradece o mesmo presente várias vezes ou não toca a vinheta no presentão | Era o formato novo da `tiktok-live-connector` 2.4, lido errado até a v1.0.0. Atualize para a v1.1.0 (`git pull` + `npm install`) |
 | Desafio vencido por quem não participou | Desde a v1.1.0 vale só o comentário que é **só** o gatilho ("TEDDY!!!" vale; "boa noite Teddy" não) |
+| `memória desligada` citando `node:sqlite` | O seu Node é anterior ao 22.13. Atualize o Node (o 24 LTS é o recomendado); o resto funciona sem a memória |
+| O endereço do painel não aparece, ou `painel desligado: não consegui abrir a porta` | Falta `PAINEL_ENABLED=true`, ou outro programa usa a `PAINEL_PORT` (3001): troque a porta. Só o painel desliga; a live continua |
+| `destaque não marcado (…)` | A central de cortes só marca destaques com o OBS conectado e gravando. A mensagem diz o motivo: OBS desconectado, gravação pausada ou sem gravação. Clique em **Iniciar gravação** no OBS (o Teddy nunca inicia) |
 
 ## Testes
 
@@ -266,7 +273,8 @@ O `npm test` monta os eventos da live a partir do esquema **instalado** da
 `tiktok-live-connector` e falha se ele tiver mudado, e também cria a **conexão real** da
 biblioteca (sem rede). Rode depois de qualquer atualização de dependências: o simulador
 não percebe esse tipo de quebra. Há ainda cenários de ponta a ponta (rajada de presentes,
-desafio, troca de live, 8 horas de eventos) com a voz e o OBS simulados em memória.
+desafio, troca de live, 8 horas de eventos) com a voz e o OBS simulados em memória, e os
+roteiros de exemplo do ensaio (`ensaios/`) também rodam como teste (sem voz e acelerados).
 
 Testes manuais, módulo por módulo:
 
@@ -289,7 +297,8 @@ Veja o [CHANGELOG.md](CHANGELOG.md).
 [`tiktok-live-connector`](https://github.com/zerodytrash/TikTok-Live-Connector), que é
 **AGPL-3.0**. O repositório não inclui o código dela (o `npm install` baixa à parte), mas
 quem distribuir ou oferecer como serviço uma versão modificada do conjunto deve conferir as
-obrigações da AGPL para essa parte. Isto não é aconselhamento jurídico.
+obrigações da AGPL para essa parte. Isto não é aconselhamento jurídico. Detalhes de cada
+dependência e ferramenta externa: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

@@ -15,3 +15,10 @@ Do not open public issues for security problems.
   to the internet.
 - Never expose the OBS WebSocket (port 4455) beyond your local machine.
 - Keep your `.env` file private — it contains your OBS WebSocket password.
+- The optional **operator panel** (`PAINEL_ENABLED`) always listens on `127.0.0.1` only and
+  requires a password (a new random one per run unless `PAINEL_TOKEN` is set). The console
+  prints its address with the password once: don't show that window on stream.
+- Local data (viewer memory, clip highlights, rehearsal reports) lives in
+  `%LOCALAPPDATA%\TeddyTravolta` (or `TEDDY_DADOS_DIR`), outside the project folder. The
+  viewer memory's secret key (`memoria.chave`) is what makes the stored ids pseudonymous:
+  keep it private, and don't copy it to cloud backups.

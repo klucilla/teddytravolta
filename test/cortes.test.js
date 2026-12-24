@@ -74,7 +74,7 @@ test('sem gravação (ou pausada): não marca, conta como perdido e avisa uma ve
     await cortes.pendentes();
     assert.equal(fs.readdirSync(dir).length, 0);
     assert.equal(cortes.estado().perdidos, 3);
-    assert.equal(linhas.filter((l) => /não está gravando/.test(l)).length, 1, 'avisa uma vez (não enche o console)');
+    assert.equal(linhas.filter((l) => /destaque não marcado/.test(l)).length, 1, 'avisa uma vez (não enche o console)');
   } finally {
     await cortes.parar();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -165,5 +165,23 @@ test('integração: anúncios reais da orquestração viram destaques com rótul
     await cortes.parar();
     orq.queue.stop();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('aviso diz o motivo: OBS desconectado, gravação pausada ou sem gravação', async () => {
+  for (const [status, motivo] of [
+    [null, /não está conectado/],
+    [{ ativa: true, pausada: true, duracaoMs: 1 }, /pausada/],
+    [{ ativa: false, pausada: false, duracaoMs: 0 }, /não está gravando/],
+  ]) {
+    const { dir, orq, cortes, linhas } = montar(() => status);
+    try {
+      orq.eventos.emit('anuncio', { type: 'meta' });
+      await cortes.pendentes();
+      assert.match(linhas[0], motivo);
+    } finally {
+      await cortes.parar();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   }
 });

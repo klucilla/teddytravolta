@@ -58,7 +58,12 @@ export function criarCortes({ orq, obs, dir = pastaDeDestaques(), agora = () => 
       contagem.perdidos++;
       if (agora() - ultimoAviso > AVISO_SEM_GRAVACAO_MS) {
         ultimoAviso = agora();
-        log('cortes', `destaque não marcado: o OBS não está gravando ("${rotulo}"). O Teddy nunca inicia a gravação — ligue em Iniciar gravação no OBS`);
+        const motivo = !status
+          ? 'o OBS não está conectado'
+          : status.pausada
+            ? 'a gravação do OBS está pausada'
+            : 'o OBS não está gravando. O Teddy nunca inicia a gravação — ligue em Iniciar gravação no OBS';
+        log('cortes', `destaque não marcado ("${rotulo}"): ${motivo}`);
       }
       return;
     }
