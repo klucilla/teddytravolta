@@ -18,12 +18,66 @@ const URL_RE = /https?:\/\/\S+|www\.\S+/gi;
 // deixava a fila esperando para sempre, e o Teddy emudecia até o fim da live.
 const TTS_TIMEOUT_MS = 15000;
 
+// Disjuntor: com o Edge TTS fora do ar, cada fala esperava até 15s antes de desistir —
+// 20 eventos sem cache eram 5 minutos de fila parada. Depois de 2 falhas seguidas, a rede
+// fica em pausa por 60s (o cache continua funcionando normalmente nesse tempo).
+const FALHAS_PARA_PAUSAR = 2;
+const PAUSA_TTS_MS = 60000;
+let falhasSeguidasTts = 0;
+let ttsPausadoAte = 0;
+
+/** true enquanto o disjuntor do Edge TTS estiver aberto (sem tentar a rede). */
+export function ttsEmPausa() {
+  return Date.now() < ttsPausadoAte;
+}
+
+/** O disjuntor em si (separado da rede para poder ser testado). */
+export const disjuntorTts = {
+  /** Lança erro se a voz pela rede estiver em pausa. */
+  verificar() {
+    if (ttsEmPausa()) {
+      throw new Error(`Edge TTS em pausa por ${Math.ceil((ttsPausadoAte - Date.now()) / 1000)}s após falhas seguidas`);
+    }
+  },
+  sucesso() {
+    falhasSeguidasTts = 0;
+  },
+  falha() {
+    if (++falhasSeguidasTts >= FALHAS_PARA_PAUSAR) {
+      ttsPausadoAte = Date.now() + PAUSA_TTS_MS;
+      log('tts', `Edge TTS falhou ${falhasSeguidasTts} vezes seguidas: voz pela rede em pausa por ${PAUSA_TTS_MS / 1000}s (o cache continua valendo)`);
+    }
+  },
+  /** Só para testes: volta ao estado inicial. */
+  reiniciar() {
+    falhasSeguidasTts = 0;
+    ttsPausadoAte = 0;
+  },
+};
+
+// Falas genéricas (sem nome) geradas quando a voz está funcionando e guardadas no cache.
+// Se o Edge TTS cair no meio da live, o anúncio usa uma delas em vez de sair mudo.
+export const FRASES_RESERVA = {
+  gift: ['Valeu pelo presente, você é demais!', 'Obrigado pelo presente, a pista agradece!'],
+  follow: ['Valeu por seguir o canal!'],
+  share: ['Valeu por compartilhar a live! Esse brinde é seu!'],
+  likes: ['Chuva de likes! Bora de moonwalk!'],
+  join: ['Bem-vindo à pista!'],
+  meta: ['Batemos a meta! Valeu, pista!'],
+  milestone: ['A pista tá cheia! Valeu, galera!'],
+  challenge_win: ['Temos um campeão! Parabéns!'],
+  idle: ['Comenta aí, a pista tá esperando!'],
+};
+
 /**
  * Deixa o apelido pronto para a voz e o overlay: sem emoji, link e símbolo; mantém letras
  * (com acento) e números. Vazio, só números ou barrado pela moderação vira "amigo".
  */
 export function sanitizeName(raw) {
   if (!raw) return 'amigo';
+  // Modera o apelido ORIGINAL antes de limpar: a limpeza tira pontuação e símbolos, e o
+  // filtro usa justamente eles para pegar disfarces como "p.o.r.r.a" e links.
+  if (textoBloqueado(String(raw))) return 'amigo';
   const clean = String(raw)
     .normalize('NFKC') // letras "estilizadas" (𝓛𝓾𝓷𝓪) viram letras comuns, que o TTS lê
     .replace(URL_RE, ' ')
@@ -48,7 +102,7 @@ function escapeXml(text) {
     .replace(/'/g, '&apos;');
 }
 
-function cacheFileFor(text) {
+export function cacheFileFor(text) {
   const hash = createHash('sha1').update(`${config.ttsVoice}|${text}`).digest('hex');
   return path.join(AUDIO_CACHE_DIR, `${hash}.mp3`);
 }
@@ -67,10 +121,27 @@ async function cacheHit(file) {
   }
 }
 
+// Sínteses em andamento por arquivo de cache. Com a fila preparando a próxima fala enquanto
+// a atual toca, duas preparações podem pedir a MESMA frase ao mesmo tempo; sem isto elas
+// escreviam no mesmo .tmp e a segunda renomeação falhava. A segunda agora espera a primeira.
+const emAndamento = new Map();
+
+function umaPorVez(chave, gerar) {
+  const atual = emAndamento.get(chave);
+  if (atual) return atual;
+  const promessa = gerar().finally(() => emAndamento.delete(chave));
+  emAndamento.set(chave, promessa);
+  return promessa;
+}
+
 /**
  * Gera (ou reusa do cache) o áudio MP3 da frase. Retorna o caminho do arquivo.
  */
-export async function synthesize(text) {
+export function synthesize(text) {
+  return umaPorVez(cacheFileFor(text), () => synthesizeAgora(text));
+}
+
+async function synthesizeAgora(text) {
   await fs.mkdir(AUDIO_CACHE_DIR, { recursive: true });
   const file = cacheFileFor(text);
 
@@ -85,6 +156,37 @@ export async function synthesize(text) {
   await fs.writeFile(tmp, buffer);
   await fs.rename(tmp, file);
   return file;
+}
+
+/**
+ * Uma fala de reserva para o tipo de anúncio, se já estiver no cache (não usa a rede).
+ * Devolve o caminho do arquivo ou null.
+ */
+export async function audioDeReserva(tipo) {
+  const frases = FRASES_RESERVA[tipo] || [];
+  for (const frase of [...frases].sort(() => Math.random() - 0.5)) {
+    const file = cacheFileFor(frase);
+    if (await cacheHit(file)) return file;
+  }
+  return null;
+}
+
+/**
+ * Gera (ou renova no cache) as falas de reserva. Melhor-esforço, em segundo plano, na
+ * inicialização: se a voz estiver fora do ar agora, tenta de novo na próxima vez.
+ */
+export async function prepararReserva() {
+  let prontas = 0;
+  for (const frase of Object.values(FRASES_RESERVA).flat()) {
+    try {
+      // Já no cache: só renova a data, sem poluir o log com um "cache HIT" por frase
+      if (!(await cacheHit(cacheFileFor(frase)))) await synthesize(frase);
+      prontas++;
+    } catch {
+      break; // voz fora do ar: não insiste agora
+    }
+  }
+  if (prontas > 0) log('tts', `falas de reserva prontas no cache: ${prontas}`);
 }
 
 /**
@@ -104,8 +206,8 @@ export async function cleanupOldCache(maxAgeDays = 14) {
       const p = path.join(AUDIO_CACHE_DIR, f);
       const st = await fs.stat(p).catch(() => null);
       if (st && st.mtimeMs < (temporario ? limiteTmp : limite)) {
-        await fs.unlink(p).catch(() => {});
-        removidos++;
+        // Só conta o que saiu de fato (antes contava até exclusão que falhou)
+        if (await fs.unlink(p).then(() => true, () => false)) removidos++;
       }
     }
     if (removidos > 0) log('tts', `cache: ${removidos} áudio(s) antigos removidos`);
@@ -115,6 +217,18 @@ export async function cleanupOldCache(maxAgeDays = 14) {
 }
 
 async function synthBuffer(text, prosody = {}) {
+  disjuntorTts.verificar();
+  try {
+    const buffer = await synthBufferRede(text, prosody);
+    disjuntorTts.sucesso();
+    return buffer;
+  } catch (e) {
+    disjuntorTts.falha();
+    throw e;
+  }
+}
+
+async function synthBufferRede(text, prosody = {}) {
   const tts = new MsEdgeTTS();
   let timer;
   try {
@@ -185,10 +299,14 @@ const CHANT_NOTES = [
  * Bordão "cantado": "á, á, á, stayin' {nome}!" com tons crescentes.
  * Gera cada nota separada no Edge TTS e emenda com ffmpeg. Cache por nome.
  */
-export async function synthesizeChant(nome) {
-  await fs.mkdir(AUDIO_CACHE_DIR, { recursive: true });
+export function synthesizeChant(nome) {
   const hash = createHash('sha1').update(`chant3|${config.ttsVoice}|${nome}`).digest('hex');
   const file = path.join(AUDIO_CACHE_DIR, `${hash}.mp3`);
+  return umaPorVez(file, () => synthesizeChantAgora(nome, hash, file));
+}
+
+async function synthesizeChantAgora(nome, hash, file) {
+  await fs.mkdir(AUDIO_CACHE_DIR, { recursive: true });
 
   if (await cacheHit(file)) {
     log('tts', `cache HIT (bordão): ${nome}`);

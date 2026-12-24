@@ -44,9 +44,11 @@ test('anúncio: share é martini (o vídeo do bar é martini, não tequila)', ()
   }
 });
 
-test('anúncio: "$&" no nome do presente não vira padrão do replace', () => {
+test('anúncio: nome do presente sai limpo na frase e no card (sem símbolos como "$&")', () => {
   const a = buildAnnouncement({ type: 'gift', user: 'Ana', giftName: 'Rosa $& Cia', coins: 100 });
-  assert.match(a.phrase, /Rosa \$& Cia/);
+  assert.equal(a.giftName, 'Rosa Cia');
+  assert.match(a.phrase, /Rosa Cia/);
+  assert.doesNotMatch(a.phrase, /\$&|\{presente\}/);
 });
 
 test('anúncio: tipo desconhecido não vira "chuva de likes"', () => {

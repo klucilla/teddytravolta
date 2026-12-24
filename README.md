@@ -147,6 +147,18 @@ trying (10s, 20s, 40s… up to 1 minute between attempts). At the start of the l
 console prints the format of the first event of each type, so a format change by
 TikTok or the library shows up right away.
 
+You can also **start the program before going live**: it waits and connects on its own
+when the live starts (`TIKTOK_WAIT_FOR_LIVE=true`, the default). While the live is closed
+or down, Teddy doesn't strike up conversation or launch challenges.
+
+If you end a live and start **another** one without closing the program, it notices the
+new room and resets the goal, the thank-yous and the counters. A drop and comeback on the
+**same** live keeps everything.
+
+**If the voice goes down mid-live** (Edge TTS unavailable), the system stops retrying
+for 1 minute and uses **generic backup lines** ("Valeu pelo presente, você é demais!"),
+generated and cached while the voice was working. Cards and scenes keep working.
+
 **Streaming to TikTok:** if your account has RTMP access, grab the stream key at
 `livecenter.tiktok.com/producer` (it changes every broadcast) and use it in OBS →
 Settings → Stream → Custom. Without a key, plan B is **TikTok LIVE Studio**: click
@@ -218,7 +230,7 @@ Options documented as "0 disables" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS`,
 | `Edge TTS WebSocket error: Unexpected server response: 403` | Microsoft changed the Edge TTS protocol and rejects old `msedge-tts` versions. Update the project (`git pull` + `npm install`; v1.1.1 requires 2.1.1+). If it happens again, `npm update msedge-tts` |
 | `spawn ffmpeg ENOENT` or "ffplay não encontrado" | FFmpeg is not on your PATH. Reinstall it with `winget install Gyan.FFmpeg.Essentials` and open a new terminal. Without it the system runs, but without the chant and without measuring speech duration |
 | `OBS indisponível (ECONNREFUSED)` | OBS closed or WebSocket disabled |
-| Won't connect to the live | The live must be **on air**; check `TIKTOK_USERNAME` (no @) |
+| Won't connect to the live | With `TIKTOK_WAIT_FOR_LIVE=true` it keeps waiting for the live to start ("ainda não está no ar"). If it doesn't connect with the live on air, check `TIKTOK_USERNAME` (no @) |
 | Blank overlay in OBS | Start the system first, or right-click the source → **Refresh** |
 | LLM ignoring comments | Ollama closed or cold model — see `LLM_TIMEOUT_MS`/`LLM_KEEP_ALIVE` |
 | Likes don't trigger the moonwalk | Up to v1.0.0 every like batch counted as 1 (update). TikTok also delivers likes unpredictably, and the per-person count resets after 5 min without likes; that's why the moonwalk is also part of the dance rotation |

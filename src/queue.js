@@ -5,8 +5,8 @@ import path from 'node:path';
 import { AUDIO_CACHE_DIR, config, log } from './config.js';
 import { generateEngagement, generatePhrase, respondToComment } from './llm.js';
 import { audioDurationSeconds, ffprobeFunciona, play } from './player.js';
-import { prepararComentario } from './moderation.js';
-import { sanitizeName, synthesize, synthesizeChant } from './tts.js';
+import { prepararComentario, textoBloqueado } from './moderation.js';
+import { audioDeReserva, sanitizeName, synthesize, synthesizeChant } from './tts.js';
 
 const SHORT_PHRASES = [
   'Valeu, {nome}!',
@@ -188,6 +188,21 @@ function jingleFile() {
 }
 
 /**
+ * Nome do presente pronto para voz e card: vem do TikTok, mas é texto de terceiros como
+ * qualquer outro — sem emoji, símbolo ou link, curto e moderado.
+ */
+export function nomeDoPresente(raw) {
+  if (!raw || textoBloqueado(String(raw))) return 'presente';
+  const limpo = String(raw)
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{N} ]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const curto = Array.from(limpo).slice(0, 30).join('').trim();
+  return curto || 'presente';
+}
+
+/**
  * Monta o anúncio (frase + metadados de exibição) para um evento.
  */
 export function buildAnnouncement(event) {
@@ -196,13 +211,14 @@ export function buildAnnouncement(event) {
   if (event.type === 'gift') {
     const big = event.coins >= config.bigGiftCoins;
     const template = big ? pick(BIG_PHRASES) : pick(SHORT_PHRASES);
+    const presente = nomeDoPresente(event.giftName);
     return {
       type: 'gift',
       big,
       nome,
-      giftName: event.giftName,
+      giftName: presente,
       coins: event.coins,
-      phrase: preencher(template, { nome, presente: event.giftName }),
+      phrase: preencher(template, { nome, presente }),
       celebrationSeconds: big ? 8 : 3,
       overlaySeconds: big ? 10 : 5,
     };
@@ -341,13 +357,18 @@ export class ThankQueue {
    *   onAnnounce é chamado no INÍCIO de cada agradecimento (para OBS/overlay).
    *   onDone é chamado quando o áudio TERMINA (inclusive se falhar no meio).
    */
-  constructor({ onAnnounce, onDone } = {}) {
+  constructor({ onAnnounce, onDone, _preparar, _tocar } = {}) {
     this.items = [];
     this.running = false;
     this.stopped = false;
     this.seq = 0;
     this.onAnnounce = onAnnounce || (() => {});
     this.onDone = onDone || (() => {});
+    // Preparação adiantada: seq do item -> promessa do anúncio pronto (frase + áudios).
+    this.adiantados = new Map();
+    // Só para testes: troca a preparação e a reprodução por versões em memória.
+    this._preparar = _preparar || null;
+    this._tocar = _tocar || null;
   }
 
   /**
@@ -387,6 +408,9 @@ export class ThankQueue {
     }
     this.items.push({ event, priority, seq: this.seq++, at: Date.now() });
     log('fila', `+ ${event.type} de ${event.user || ''} (${this.items.length} na fila)`);
+    // Chegou durante uma fala: já começa a preparar (antes só adiantava o que estava na fila
+    // no instante em que a fala começou)
+    if (this.running) this.#adiantarProximo();
     this.#drain();
     return true;
   }
@@ -399,6 +423,7 @@ export class ThankQueue {
   stop() {
     this.stopped = true;
     this.items.length = 0;
+    this.adiantados.clear();
   }
 
   get size() {
@@ -414,18 +439,41 @@ export class ThankQueue {
     for (const v of retirarVencidos(this.items)) {
       log('fila', `vencido, descartado: ${v.event.type} de ${v.event.user || ''}`);
     }
+    // Preparos adiantados de itens que saíram da fila (vencidos, substituídos) não servem mais
+    for (const seq of this.adiantados.keys()) {
+      if (!this.items.some((it) => it.seq === seq)) this.adiantados.delete(seq);
+    }
     if (this.items.length === 0) return null;
-    return this.items.splice(indiceDoProximo(this.items), 1)[0].event;
+    return this.items.splice(indiceDoProximo(this.items), 1)[0];
+  }
+
+  // Enquanto uma fala toca, já prepara a próxima (IA + voz + duração). Antes tudo era em
+  // série: cada item esperava a IA e o Edge TTS só depois da fala anterior acabar, e esse
+  // tempo morto somava a cada evento. A REPRODUÇÃO continua estritamente uma por vez, e a
+  // escolha do próximo continua sendo na hora (se chegar algo mais importante, ele passa
+  // na frente e o preparo adiantado só fica guardado para quando a vez dele chegar).
+  #adiantarProximo() {
+    if (this.stopped || this.adiantados.size > 0 || this.items.length === 0) return;
+    const proximo = this.items[indiceDoProximo(this.items)];
+    const promessa = this.#preparar(proximo.event).catch((e) => {
+      log('fila', `erro ao preparar ${proximo.event.type} adiantado: ${e.message}`);
+      return null;
+    });
+    this.adiantados.set(proximo.seq, promessa);
   }
 
   async #drain() {
     if (this.running) return;
     this.running = true;
     while (!this.stopped && this.items.length > 0) {
-      const event = this.#takeNext();
-      if (!event) break;
+      const item = this.#takeNext();
+      if (!item) break;
+      const { event } = item;
       try {
-        await this.#process(event);
+        const adiantado = this.adiantados.get(item.seq);
+        this.adiantados.delete(item.seq);
+        const pronto = await (adiantado || this.#preparar(event));
+        if (pronto && !this.stopped) await this.#apresentar(pronto);
       } catch (e) {
         log('fila', `erro ao processar ${event.type} de ${event.user}: ${e.message}`);
       }
@@ -433,16 +481,19 @@ export class ThankQueue {
     this.running = false;
   }
 
-  async #process(event) {
+  // Monta o anúncio completo de um evento: frase (IA ou fixa), áudios e durações. Não
+  // mostra nem toca nada — por isso pode rodar adiantado. null = não há o que anunciar.
+  async #preparar(event) {
+    if (this._preparar) return this._preparar(event);
     const announcement = buildAnnouncement(event);
-    if (!announcement) return; // tipo desconhecido: já foi logado
+    if (!announcement) return null; // tipo desconhecido: já foi logado
 
     if (announcement.type === 'comment') {
       // Comentário: a resposta vem da IA (com moderação). Sem resposta => ignora.
       const resposta = await respondToComment({ user: announcement.nome, text: announcement.commentText });
       if (!resposta) {
         log('fila', `comentário ignorado: ${announcement.nome}`);
-        return;
+        return null;
       }
       announcement.phrase = resposta;
     } else if (announcement.type === 'idle') {
@@ -463,7 +514,7 @@ export class ThankQueue {
       }
     }
 
-    log('fila', `▶ "${announcement.phrase}"`);
+    log('fila', `preparado: "${announcement.phrase}"`);
 
     // Gera os áudios ANTES de anunciar, para overlay/cena ficarem sincronizados com a voz.
     const audioFiles = [];
@@ -483,8 +534,14 @@ export class ThankQueue {
       audioFiles.push(await synthesize(announcement.phrase));
     } catch (e) {
       // Sem voz (Edge TTS fora do ar) o anúncio segue: card, cena e vinheta local ainda
-      // funcionam. Antes a exceção derrubava tudo, até o jingle.mp3 que está no disco.
-      log('fila', `TTS falhou (${e.message}); anunciando sem a fala`);
+      // funcionam, e uma fala genérica de reserva (já no cache) entra no lugar da frase.
+      const reserva = await audioDeReserva(announcement.type);
+      if (reserva) {
+        audioFiles.push(reserva);
+        log('fila', `TTS falhou (${e.message}); usando fala de reserva`);
+      } else {
+        log('fila', `TTS falhou (${e.message}); anunciando sem a fala`);
+      }
     }
 
     // A cena temporária (comemoração ou fala) dura pelo menos o tempo dos áudios:
@@ -520,17 +577,28 @@ export class ThankQueue {
       }
     }
 
+    return { announcement, audioFiles, duracoes };
+  }
+
+  // Mostra (overlay/OBS) e toca um anúncio já preparado. Enquanto toca, adianta o próximo.
+  async #apresentar({ announcement, audioFiles, duracoes }) {
     if (this.stopped) return;
+    log('fila', `▶ "${announcement.phrase}"`);
     this.onAnnounce(announcement);
+    this.#adiantarProximo();
     try {
-      // Prazo por arquivo: a duração medida + folga (sem medida, o padrão do player)
-      for (let i = 0; i < audioFiles.length; i++) {
-        if (this.stopped) break;
-        const r = await play(audioFiles[i], duracoes[i] > 0 ? { maxSeconds: duracoes[i] + 5, esperadoSeg: duracoes[i] } : {});
-        if (!r.ok) log('fila', `⚠ áudio não tocou (${r.via}: ${r.motivo}) — anúncio de ${announcement.nome || announcement.type} saiu sem voz`);
+      if (this._tocar) {
+        await this._tocar(announcement, audioFiles, duracoes);
+      } else {
+        // Prazo por arquivo: a duração medida + folga (sem medida, o padrão do player)
+        for (let i = 0; i < audioFiles.length; i++) {
+          if (this.stopped) break;
+          const r = await play(audioFiles[i], duracoes[i] > 0 ? { maxSeconds: duracoes[i] + 5, esperadoSeg: duracoes[i] } : {});
+          if (!r.ok) log('fila', `⚠ áudio não tocou (${r.via}: ${r.motivo}) — anúncio de ${announcement.nome || announcement.type} saiu sem voz`);
+        }
+        // Sem nenhum áudio, segura um instante para o card não ser atropelado pelo próximo
+        if (audioFiles.length === 0) await sleep(Math.min(announcement.overlaySeconds || 3, 4) * 1000);
       }
-      // Sem nenhum áudio, segura um instante para o card não ser atropelado pelo próximo
-      if (audioFiles.length === 0) await sleep(Math.min(announcement.overlaySeconds || 3, 4) * 1000);
     } finally {
       this.onDone(announcement); // marca o FIM da fala; ver o bump() do index.js
     }

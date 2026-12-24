@@ -13,6 +13,14 @@ const PERSONA =
 
 let llmOk = null; // cache do "está vivo?" para não logar a cada chamada
 
+/**
+ * A IA está em condições de responder o chat agora? false se desligada no .env ou se a
+ * última tentativa falhou (o overlay deixa de prometer "o Teddy responde você").
+ */
+export function iaDisponivel() {
+  return config.llm.enabled && llmOk !== false;
+}
+
 // Disjuntor: com o Ollama fora do ar, cada evento esperava o timeout inteiro antes do
 // fallback, e a fila andava a passo de tartaruga. Depois de uma falha, pula a IA por 30s.
 const PAUSA_APOS_FALHA_MS = 30000;
@@ -48,7 +56,8 @@ async function ask(instruction, { temperature = 0.8, maxTokens = 60 } = {}) {
     // A saída também passa pela moderação: um comentário pode induzir o modelo a repetir
     // um link ou palavrão, e o que sai daqui vai direto para a voz do Teddy.
     if (textoBloqueado(text)) {
-      log('llm', `resposta da IA barrada pela moderação: "${text.slice(0, 40)}"`);
+      // Sem repetir o trecho no log: ele foi barrado justamente por ser impróprio
+      log('llm', `resposta da IA barrada pela moderação (${Array.from(text).length} caracteres)`);
       return null;
     }
     return text;
@@ -152,7 +161,7 @@ export async function respondToComment({ user, text }) {
 
   // 1) Moderação determinística — não depende do modelo
   if (textoBloqueado(comentario)) {
-    log('llm', `comentário bloqueado (filtro): "${comentario.slice(0, 40)}"`);
+    log('llm', `comentário de ${user} bloqueado pelo filtro (link, spam ou palavrão)`);
     return null;
   }
 

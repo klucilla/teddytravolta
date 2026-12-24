@@ -2,6 +2,60 @@
 
 **🇺🇸 English** · [🇧🇷 Português](#-português)
 
+## v1.2.0 — 2026-12-20
+
+Robustness: the second phase of the December 2026 external audit.
+
+### Fixed
+- **One live's state leaked into the next.** The goal, the "already thanked" lists and
+  the counters survived a reconnection to a different live room, so someone who followed
+  yesterday wasn't thanked today. Each room is now its own session; reconnecting to the
+  same room keeps everything.
+- **The room's first batch of events landed before the system knew which room it was.**
+  Events that arrive while connecting are now held and released after the session is
+  set.
+- **A reconnection that finished after shutdown "brought the bot back"**, emitting a
+  connected event while the program was closing.
+- **Incomplete events turned into fake gifts and likes.** An empty message became
+  "friend sent a 1-coin gift" and counted toward the goal. It is now ignored and logged.
+  A gift that only carries the gift code and the sender is still thanked (as "gift"),
+  without counting toward the goal.
+  The person's id no longer gets lost when the protocol sends id "0" next to a filled
+  displayId.
+- **A disguised username** (e.g. "p.o.r.r.a") slipped past moderation, because cleanup
+  removed the punctuation before the check. The original is now checked first. Gift names
+  are cleaned and moderated too.
+- **The simulator kept emitting gifts after stopping.**
+- **Overlay:**
+  - a reloaded overlay now gets the goal bar and an ongoing challenge right away;
+  - the banner only promises the jingle when there is one, and only promises chat
+    replies while the LLM is actually answering.
+- Duplicate or empty dance scene names in `.env` are ignored. The cache cleanup counter
+  only counts files actually removed. The "already shared" list no longer grows forever.
+
+### Added
+- **Waiting for the live to start** (`TIKTOK_WAIT_FOR_LIVE`, on by default): the program
+  can start before the live and connects when it opens. An invalid username is still a
+  fatal error.
+- **Edge TTS circuit breaker:** after 2 consecutive failures the network voice pauses for
+  60s, instead of costing up to 15s per line, and the voice cache keeps working.
+- **Backup voice lines:** generic lines without names, cached at startup and used when
+  the voice is down.
+- **The next line is prepared while the current one plays** (LLM, voice and duration),
+  removing the dead time between lines. Playback is still one at a time, and priority is
+  still decided at the moment.
+- **Optional overlay password** (`OVERLAY_TOKEN`). Also a 20-client limit and protection
+  against a stuck client piling up messages in memory.
+- **`LOG_CHAT`:** hides the comment text in the console. Logs also drop control
+  characters, so a comment can no longer forge a log line, and blocked text is no longer
+  repeated in the log.
+- `tiktok-live-proto` declared as a development dependency (used by the tests). 20 new
+  tests (65 in total).
+
+### Verified
+- A clean install with `npm ci` works in CI on Windows and Ubuntu with Node 22 and 24
+  (checked on every push).
+
 ## v1.1.2 — 2026-12-20
 
 Stabilization: the first phase of the December 2026 external audit.
@@ -165,6 +219,60 @@ First public release.
 ---
 
 ## 🇧🇷 Português
+
+## v1.2.0 — 2026-12-20
+
+Robustez: a segunda fase da auditoria externa de dezembro de 2026.
+
+### Corrigido
+- **O estado de uma live vazava para a próxima.** A meta, as listas de "já agradecidos"
+  e os contadores sobreviviam a uma reconexão numa sala diferente, e quem seguiu ontem
+  não era agradecido hoje. Agora cada sala é uma sessão própria; reconectar na mesma sala
+  mantém tudo.
+- **O lote inicial de eventos da sala chegava antes de o sistema saber qual sala era.**
+  Agora os eventos que chegam durante a conexão ficam segurados e são liberados depois de
+  a sessão ser definida.
+- **Uma reconexão que terminava depois do encerramento "ressuscitava" o bot**, emitindo
+  conexão com o programa fechando.
+- **Eventos incompletos viravam presentes e likes falsos.** Uma mensagem vazia virava
+  "amigo mandou presente de 1 coin" e somava na meta. Agora ela é ignorada e registrada no
+  log. Um presente que chegue só com o código e o remetente continua sendo agradecido (como
+  "presente"), sem somar na meta. A identificação da pessoa também não se perde mais quando o protocolo manda id "0"
+  junto com um displayId preenchido.
+- **Apelido disfarçado** (ex.: "p.o.r.r.a") passava pela moderação, porque a limpeza
+  tirava a pontuação antes da checagem. Agora o original é checado primeiro. O nome do
+  presente também é limpo e moderado.
+- **O simulador continuava emitindo presentes depois de parado.**
+- **Overlay:**
+  - quando recarregado, recebe na hora a barra de meta e o desafio em andamento;
+  - o banner só promete a vinheta se ela existir, e só promete resposta no chat enquanto
+    a IA estiver de fato respondendo.
+- Nomes de cena de dança repetidos ou vazios no `.env` são ignorados. O contador da
+  limpeza do cache só conta arquivos de fato removidos. A lista de "já compartilhou" não
+  cresce mais sem limite.
+
+### Adicionado
+- **Esperar a live abrir** (`TIKTOK_WAIT_FOR_LIVE`, ligado por padrão): o programa pode
+  ser iniciado antes da live e conecta quando ela abrir. Usuário inválido continua sendo
+  erro fatal.
+- **Disjuntor do Edge TTS:** depois de 2 falhas seguidas, a voz pela rede pausa por 60s,
+  em vez de custar até 15s a cada fala, e o cache de voz continua funcionando.
+- **Falas de reserva:** falas genéricas sem nome, geradas no cache na inicialização e
+  usadas quando a voz cai.
+- **A próxima fala é preparada enquanto a atual toca** (IA, voz e duração), sem tempo
+  morto entre as falas. A reprodução continua uma por vez, e a prioridade continua sendo
+  decidida na hora.
+- **Senha opcional do overlay** (`OVERLAY_TOKEN`). Também limite de 20 clientes e
+  proteção contra cliente travado acumulando mensagens na memória.
+- **`LOG_CHAT`:** esconde o texto dos comentários no console. Os logs também tiram
+  caracteres de controle, então um comentário não consegue mais forjar uma linha de log,
+  e o texto barrado não é mais repetido no log.
+- `tiktok-live-proto` declarado como dependência de desenvolvimento (usado pelos
+  testes). 20 testes novos (65 no total).
+
+### Verificado
+- A instalação limpa com `npm ci` funciona no CI em Windows e Ubuntu, com Node 22 e 24
+  (conferido a cada push).
 
 ## v1.1.2 — 2026-12-20
 

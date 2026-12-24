@@ -41,14 +41,23 @@ export const desligavel = (v, def, min) => {
 export const ROOT_DIR = path.resolve(__dirname, '..');
 export const AUDIO_CACHE_DIR = path.join(ROOT_DIR, 'assets', 'audio', 'cache');
 
-const danceScenes = (process.env.OBS_SCENE_DANCE || 'danca_loop')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
+// Cenas de dança: sem vazias nem repetidas (repetida pesava o sorteio e podia "trocar" para
+// a mesma cena); lista vazia volta ao padrão.
+const danceScenesLidas = [
+  ...new Set(
+    (process.env.OBS_SCENE_DANCE || 'danca_loop')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  ),
+];
+const danceScenes = danceScenesLidas.length > 0 ? danceScenesLidas : ['danca_loop'];
 
 export const config = {
   tiktokUsername: process.env.TIKTOK_USERNAME || '',
   simulator: bool(process.env.SIMULATOR) || process.argv.includes('--simulator'),
+  // Live ainda fechada ao iniciar: espera ela abrir (true) ou encerra o programa (false)
+  tiktokWaitForLive: bool(process.env.TIKTOK_WAIT_FOR_LIVE, true),
 
   obs: {
     host: process.env.OBS_HOST || '127.0.0.1',
@@ -74,6 +83,13 @@ export const config = {
   // Por segurança o overlay escuta só localmente. Se o OBS rodar em OUTRA máquina
   // da rede, defina OVERLAY_HOST=0.0.0.0 explicitamente (e saiba o que está fazendo).
   overlayHost: process.env.OVERLAY_HOST || '127.0.0.1',
+  // Senha opcional do overlay: se definida, o WebSocket só aceita quem abrir
+  // http://localhost:3000/?token=<senha>. Recomendado se usar OVERLAY_HOST=0.0.0.0.
+  overlayToken: process.env.OVERLAY_TOKEN || '',
+
+  // Mostrar o texto dos comentários no console (true) ou só quem comentou (false).
+  // Útil para não expor o chat em captura de tela ou em log salvo em arquivo.
+  logChat: bool(process.env.LOG_CHAT, true),
 
   // Bordão "cantado" por TTS (á á á stayin {nome}!) antes da frase, em presentes grandes
   chant: bool(process.env.CHANT, false),
@@ -143,7 +159,18 @@ export const config = {
   },
 };
 
+// Caracteres de controle (quebra de linha, escape de terminal) vindos do chat ou de apelidos
+// bagunçavam o console e podiam forjar linhas falsas de log.
+const CONTROLE_RE = /[\u0000-\u001F\u007F-\u009F]/g;
+
 export function log(scope, ...args) {
   const ts = new Date().toLocaleTimeString('pt-BR');
-  console.log(`[${ts}] [${scope}]`, ...args);
+  const limpos = args.map((a) => (typeof a === 'string' ? a.replace(CONTROLE_RE, ' ') : a));
+  console.log(`[${ts}] [${scope}]`, ...limpos);
+}
+
+/** Texto de terceiros pronto para o log: sem controle e cortado (padrão 120 caracteres). */
+export function paraLog(texto, max = 120) {
+  const t = Array.from(String(texto ?? '').replace(CONTROLE_RE, ' '));
+  return t.length > max ? t.slice(0, max).join('') + '…' : t.join('');
 }

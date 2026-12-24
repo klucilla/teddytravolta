@@ -1,17 +1,20 @@
 // Orquestrador: TikTok Live -> fila de agradecimentos -> TTS + áudio + OBS + overlay.
-import { config, log } from './config.js';
+import { config, log, paraLog } from './config.js';
 import { DESAFIOS, venceuDesafio } from './desafio.js';
 import { warmup } from './llm.js';
 import { proximaMeta, quantidadeValida } from './meta.js';
 import { stopPlayback } from './player.js';
-import { cleanupOldCache } from './tts.js';
+import { cleanupOldCache, prepararReserva } from './tts.js';
 import { ObsController } from './obs.js';
 import { OverlayServer } from './overlay-server.js';
 import { ThankQueue } from './queue.js';
 import { TikTokSource } from './tiktok.js';
 
 // Uma promessa rejeitada sem tratamento não pode passar em silêncio numa live de horas
-process.on('unhandledRejection', (e) => log('teddy', `promessa rejeitada sem tratamento: ${e?.stack || e}`));
+process.on('unhandledRejection', (e) => {
+  log('teddy', 'promessa rejeitada sem tratamento:');
+  console.error(e); // direto no console: o log() achata quebras de linha e o stack ficaria ilegível
+});
 
 async function main() {
   log('teddy', '🕺🐻 Teddy Travolta Live iniciando...');
@@ -27,6 +30,7 @@ async function main() {
   // Remove áudios TTS antigos do cache antes dos eventos começarem (é rápido), para a
   // limpeza não apagar um arquivo que a fila acabou de reusar.
   await cleanupOldCache();
+  prepararReserva(); // falas genéricas no cache para quando a voz cair (em segundo plano)
 
   // Marca quando algo aconteceu por último (para as falas de engajamento no ocioso)
   let lastActivity = Date.now();
@@ -78,6 +82,7 @@ async function main() {
   const metaAtiva = config.meta.type === 'followers' || config.meta.type === 'coins';
   let metaAtual = 0;
   let metaAlvo = config.meta.target;
+  let roomIdSessao = null; // sala da live cujo estado está em uso
   const metaLabel = () =>
     config.meta.type === 'coins'
       ? `🪙 Meta de coins da live: ${metaAtual}/${metaAlvo}`
@@ -97,7 +102,26 @@ async function main() {
     }
     metaBroadcast();
   };
-  if (metaAtiva) intervalos.push(setInterval(metaBroadcast, 20000)); // reenvia p/ overlays que conectarem depois
+  // A cada 20s: barra da meta e configuração do overlay (a IA pode ter caído ou voltado)
+  intervalos.push(setInterval(() => {
+    metaBroadcast();
+    overlay.atualizarConfig();
+  }, 20000));
+
+  // Estado entregue na hora a um overlay que conectar (ou recarregar) no meio da live
+  overlay.definirEstado(() => {
+    const msgs = [];
+    if (metaAtiva) msgs.push({ type: 'meta_progress', current: metaAtual, target: metaAlvo, label: metaLabel() });
+    if (desafioAtivo && Date.now() < desafioAtivo.until) {
+      msgs.push({
+        type: 'challenge',
+        trigger: desafioAtivo.trigger,
+        overlaySeconds: Math.max(1, Math.round((desafioAtivo.until - Date.now()) / 1000)),
+        reapresentado: true,
+      });
+    }
+    return msgs;
+  });
 
   if (config.challenge.everyMin > 0) {
     intervalos.push(setInterval(() => {
@@ -124,6 +148,12 @@ async function main() {
   const REPETE_APOS_MS = { follow: Infinity, share: 10 * 60 * 1000 };
   const primeiraVez = (tipo, ev) => {
     if (!ev.id) return true;
+    // Faxina: quem compartilhou há mais de 10 min já pode ser esquecido (antes o mapa só crescia)
+    if (tipo === 'share' && jaAgradecidos.share.size > 500) {
+      for (const [id, quando] of jaAgradecidos.share) {
+        if (Date.now() - quando >= REPETE_APOS_MS.share) jaAgradecidos.share.delete(id);
+      }
+    }
     const ultimo = jaAgradecidos[tipo].get(ev.id);
     if (ultimo && Date.now() - ultimo < REPETE_APOS_MS[tipo]) return false;
     jaAgradecidos[tipo].set(ev.id, Date.now());
@@ -134,7 +164,7 @@ async function main() {
   tiktok.on('gift', (g) => {
     bump();
     queue.push({ type: 'gift', ...g });
-    if (config.meta.type === 'coins') metaAdd(g.coins || 0);
+    if (config.meta.type === 'coins' && g.valorConhecido !== false) metaAdd(g.coins || 0);
   });
   tiktok.on('follow', (f) => {
     bump();
@@ -146,10 +176,28 @@ async function main() {
     bump();
     if (primeiraVez('share', s)) queue.push({ type: 'share', ...s });
   });
+  let joinCount = 0;
+  let commentCount = 0;
+
+  // Outra live (sala diferente): o que pertence à live anterior não pode vazar para esta.
+  // Antes meta, "já agradecidos" e contadores sobreviviam a uma reconexão em outra sala —
+  // quem seguiu ontem não era agradecido hoje. Reconectar na MESMA sala mantém tudo.
+  const novaSessao = (roomId) => {
+    metaAtual = 0;
+    metaAlvo = config.meta.target;
+    jaAgradecidos.follow.clear();
+    jaAgradecidos.share.clear();
+    joinCount = 0;
+    commentCount = 0;
+    desafioAtivo = null;
+    desafioPendenteDesde = 0;
+    log('teddy', `nova live (sala ${roomId}): meta, agradecimentos e contadores zerados`);
+    metaBroadcast();
+  };
+
   // Boas-vindas só 1 a cada N entradas (lives movimentadas têm MUITAS entradas).
   // Entrar na sala NÃO conta como interação para o ocioso: numa live com gente entrando o
   // tempo todo, o Teddy nunca puxava papo, mesmo com o chat parado.
-  let joinCount = 0;
   tiktok.on('join', (j) => {
     if (config.welcomeEvery <= 0) return;
     joinCount++;
@@ -163,10 +211,9 @@ async function main() {
   tiktok.on('milestone', (m) => { bump(); queue.push({ type: 'milestone', ...m }); });
   // Comentários: loga sempre; responde por voz. Com público pequeno, responde TODOS;
   // com público grande, só 1 a cada LLM_COMMENT_EVERY (chat fica intenso).
-  let commentCount = 0;
   tiktok.on('comment', (c) => {
     bump();
-    log('chat', `${c.user}: ${c.text}`);
+    log('chat', config.logChat ? `${c.user}: ${paraLog(c.text)}` : `${c.user} comentou`);
     // Desafio-relâmpago: o primeiro comentário com o gatilho vence
     if (desafioAtivo) {
       if (Date.now() > desafioAtivo.until) {
@@ -185,6 +232,8 @@ async function main() {
     if (commentCount % every === 0) queue.push({ type: 'comment', ...c });
   });
   tiktok.on('connected', (info) => {
+    if (info.novaSala && !info.primeira && roomIdSessao !== null) novaSessao(info.roomId);
+    roomIdSessao = info.roomId ?? null;
     liveNoAr = true;
     bump(); // o ocioso conta a partir da (re)conexão, não de antes da queda
     log('teddy', `TikTok conectado (${info.mode})`);

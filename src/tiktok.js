@@ -29,10 +29,58 @@ export function nomeDe(user) {
   return user?.nickname || user?.displayId || user?.uniqueId || 'amigo';
 }
 
-/** Identificador estável da pessoa (o apelido muda; o id não), ou null. */
+/**
+ * Identificador estável da pessoa (o apelido muda; o id não), ou null. Usa o primeiro
+ * candidato VÁLIDO: o esquema novo manda id ausente como a string "0", e antes esse "0"
+ * era escolhido e descartado, deixando de lado o displayId que estava preenchido — e o
+ * "agradecer uma vez por pessoa" parava de funcionar.
+ */
 export function idDe(user) {
-  const id = user?.idStr || user?.id || user?.displayId || user?.uniqueId;
-  return id && String(id) !== '0' ? String(id) : null;
+  for (const c of [user?.idStr, user?.id, user?.displayId, user?.uniqueId]) {
+    if (c === undefined || c === null) continue;
+    const v = String(c).trim();
+    if (v && v !== '0') return v;
+  }
+  return null;
+}
+
+/** Erro que esperar não resolve: usuário vazio ou inválido. */
+export function erroDeConfiguracao(e) {
+  return !config.tiktokUsername || e?.name === 'InvalidUniqueIdError' || e?.constructor?.name === 'InvalidUniqueIdError';
+}
+
+const temPessoa = (user) => !!(user && (idDe(user) || user.nickname || user.uniqueId));
+
+/**
+ * Por que este evento está incompleto demais para virar reação (ou null se está ok).
+ * Antes valores ausentes viravam 1 em silêncio: uma mensagem vazia virava "amigo mandou
+ * presente de 1 coin" — somava na meta e escondia uma mudança de formato da biblioteca.
+ */
+export function motivoIncompleto(tipo, data) {
+  if (!data || typeof data !== 'object') return 'evento vazio';
+  switch (tipo) {
+    case 'gift': {
+      // Presente é o evento mais importante: só é descartado se não tiver NADA (nem quem
+      // mandou, nem o código do presente, nem os dados dele). Um presente que chegue só com
+      // o código e o remetente ainda é agradecido, como "presente", sem somar na meta.
+      const g = data.gift || data.giftDetails || {};
+      const temDados = g.name || g.giftName || data.giftName || Number(g.diamondCount ?? data.diamondCount) > 0;
+      const temCodigo = String(data.giftId ?? '0') !== '0';
+      return temDados || temCodigo || temPessoa(data.user) ? null : 'presente sem remetente nem dados';
+    }
+    case 'chat':
+      return String(data.content ?? data.comment ?? '').trim() ? null : 'comentário sem texto';
+    case 'like':
+      return Number(data.count ?? data.likeCount) > 0 ? null : 'like sem quantidade';
+    case 'follow':
+    case 'share':
+    case 'member':
+      return temPessoa(data.user) ? null : 'sem dados de quem fez';
+    case 'roomUser':
+      return Number(data.total ?? data.viewerCount) > 0 ? null : 'sem contagem de espectadores';
+    default:
+      return null;
+  }
 }
 
 /** Presente -> { user, id, giftName, coins, repeatCount }, ou null se ainda não é para agradecer. */
@@ -46,13 +94,18 @@ export function normalizarPresente(data) {
   // Faixa de segurança: um valor não finito ou absurdo vindo do protocolo não pode chegar
   // à meta (que soma coins) nem ao card.
   const repeat = faixa(Number(data.repeatCount), 1, 10000);
-  const valor = faixa(Number(g.diamondCount ?? data.diamondCount), 1, 1000000);
+  const bruto = Number(g.diamondCount ?? data.diamondCount);
+  // Valor desconhecido (o protocolo não mandou): coins 0 — agradece, mas não soma na meta,
+  // não vira "presentão" e o card não inventa "1 coin".
+  const valorConhecido = bruto > 0;
+  const valor = valorConhecido ? faixa(bruto, 1, 1000000) : 0;
   return {
     user: nomeDe(data.user),
     id: idDe(data.user),
     giftName: g.name || g.giftName || data.giftName || 'presente',
     coins: valor * repeat,
     repeatCount: repeat,
+    valorConhecido,
   };
 }
 
@@ -69,7 +122,7 @@ export function normalizarEspectadores(data) {
 
 /** Lote de likes -> { user, id, count }. */
 export function normalizarLikes(data) {
-  return { user: nomeDe(data.user), id: idDe(data.user), count: Number(data.count ?? data.likeCount) || 1 };
+  return { user: nomeDe(data.user), id: idDe(data.user), count: faixa(Number(data.count ?? data.likeCount), 1, 100000) };
 }
 
 /** Follow, share e entrada na sala -> { user, id }. */
@@ -162,10 +215,16 @@ export class TikTokSource extends EventEmitter {
     this.vistos = new Set(); // msgId já processados (a reconexão reenvia o lote inicial)
     this.formatosVistos = new Set(); // tipos cujo formato já foi logado
     this.ultimoErroLog = 0;
+    this.incompletos = new Map(); // tipo -> quantos eventos incompletos foram ignorados
+    this.simInicioTimer = null;
+    this.roomId = null; // sala da live atual (separa o estado de lives diferentes)
+    this.geracao = 0; // cada tentativa de conexão tem um número; respostas antigas são ignoradas
+    this.segurando = null; // eventos que chegam durante a conexão (lote inicial), ou null
   }
 
   // Atualiza a contagem de espectadores e comemora ao bater um novo múltiplo de MILESTONE_EVERY.
   #updateViewers(v) {
+    if (!(v > 0)) return; // contagem ausente não zera a audiência conhecida
     this.currentViewers = v;
     if (config.milestoneEvery > 0 && v > 0) {
       const marco = Math.floor(v / config.milestoneEvery) * config.milestoneEvery;
@@ -181,12 +240,21 @@ export class TikTokSource extends EventEmitter {
       this.#startSimulator();
       return;
     }
-    await this.#connectLive();
+    try {
+      await this.#connectLive();
+    } catch (e) {
+      // Live ainda fechada (ou rede instável) não precisa encerrar o programa: espera abrir.
+      // Só erro de configuração (usuário vazio ou inválido) continua fatal.
+      if (!config.tiktokWaitForLive || erroDeConfiguracao(e)) throw e;
+      log('tiktok', `a live de @${config.tiktokUsername} ainda não está no ar (${e.message}). Vou tentar de novo até ela abrir.`);
+      this.#agendarReconexao();
+    }
   }
 
   stop() {
     this.stopped = true;
     if (this.simTimer) clearTimeout(this.simTimer);
+    if (this.simInicioTimer) clearTimeout(this.simInicioTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     if (this.connection) {
@@ -198,7 +266,8 @@ export class TikTokSource extends EventEmitter {
   // ---------- Modo simulador ----------
   #startSimulator() {
     log('tiktok', 'MODO SIMULADOR ativo — eventos variados: presentes, comentários, entradas, marcos, momentos calmos e rajadas');
-    this.emit('connected', { mode: 'simulator' });
+    this.roomId = 'simulador';
+    this.emit('connected', { mode: 'simulator', roomId: 'simulador', novaSala: true, primeira: true });
 
     // Pesos relativos de cada situação (mais peso = acontece com mais frequência)
     const EVENTOS = [
@@ -244,6 +313,7 @@ export class TikTokSource extends EventEmitter {
 
     // Loop auto-agendado: o intervalo varia, com momentos calmos e rajadas ocasionais.
     const proximo = () => {
+      if (this.stopped) return;
       const sorte = Math.random();
       let espera;
       if (sorte < 0.12) {
@@ -269,7 +339,10 @@ export class TikTokSource extends EventEmitter {
     };
 
     // Rajada inicial para feedback imediato, depois entra no loop variado
-    setTimeout(() => {
+    // (guardado para o stop() cancelar: antes ele ainda emitia presentes depois de parado)
+    this.simInicioTimer = setTimeout(() => {
+      this.simInicioTimer = null;
+      if (this.stopped) return;
       this.emit('gift', { user: 'TeddyFan', giftName: 'Rosa', coins: 1, repeatCount: 1 });
       this.emit('gift', { user: 'LunaDaPista', giftName: 'Disco Ball', coins: 100, repeatCount: 1 });
       this.emit('comment', { user: 'ReiDoMoonwalk', text: 'faz o moonwalk!' });
@@ -300,17 +373,54 @@ export class TikTokSource extends EventEmitter {
     log('tiktok', `formato do 1º evento "${tipo}": ${Object.keys(data || {}).join(', ')}`);
   }
 
-  // Envolve um handler: descarta repetidos, loga o formato e nunca deixa uma exceção escapar.
+  // Conta e loga (com moderação) os eventos incompletos ignorados.
+  #ignorarIncompleto(tipo, motivo) {
+    const n = (this.incompletos.get(tipo) || 0) + 1;
+    this.incompletos.set(tipo, n);
+    if (n === 1 || n % 100 === 0) log('tiktok', `evento "${tipo}" incompleto ignorado (${motivo}) — ${n} até agora`);
+  }
+
+  #processar(tipo, data, handler) {
+    try {
+      if (this.#jaVisto(data)) return;
+      this.#registrarFormato(tipo, data);
+      const motivo = motivoIncompleto(tipo, data);
+      if (motivo) return this.#ignorarIncompleto(tipo, motivo);
+      handler(data);
+    } catch (e) {
+      log('tiktok', `erro ao tratar evento "${tipo}": ${e.message}`);
+    }
+  }
+
+  // Envolve um handler: descarta repetidos e incompletos, loga o formato e nunca deixa uma
+  // exceção escapar. Durante a conexão, segura os eventos: a biblioteca entrega o lote
+  // inicial da sala ANTES de dizer qual sala é, e eles precisam cair na sessão certa.
   #ouvir(evento, tipo, handler) {
-    this.connection.on(evento, (data) => {
-      try {
-        if (this.#jaVisto(data)) return;
-        this.#registrarFormato(tipo, data);
-        handler(data);
-      } catch (e) {
-        log('tiktok', `erro ao tratar evento "${tipo}": ${e.message}`);
-      }
+    const conexao = this.connection;
+    conexao.on(evento, (data) => {
+      if (conexao !== this.connection) return; // conexão antiga
+      if (this.segurando) this.segurando.push(() => this.#processar(tipo, data, handler));
+      else this.#processar(tipo, data, handler);
     });
+  }
+
+  // Nova sala (outra live): zera o que é da live anterior. A mesma sala (reconexão) mantém.
+  #entrarNaSala(roomId) {
+    const primeira = this.roomId === null;
+    // Sem a identificação da sala, não dá para afirmar que é outra live: trata como a mesma.
+    // Zerar a meta e os agradecimentos no meio da live por causa disso seria pior.
+    if (roomId === undefined || roomId === null || String(roomId).trim() === '') {
+      return { novaSala: primeira, primeira };
+    }
+    const novaSala = String(roomId) !== String(this.roomId ?? '');
+    if (novaSala && !primeira) {
+      log('tiktok', `nova live (sala ${roomId}): marcos de audiência e likes acumulados zerados`);
+      this.lastMilestone = 0;
+      this.currentViewers = 0;
+      this.likeAccumulator.clear();
+    }
+    this.roomId = roomId ?? null;
+    return { novaSala, primeira };
   }
 
   #onLike(data) {
@@ -344,13 +454,15 @@ export class TikTokSource extends EventEmitter {
       throw new Error('TIKTOK_USERNAME não definido no .env (ou use SIMULATOR=true)');
     }
     const { TikTokLiveConnection, WebcastEvent, ControlEvent } = await import('tiktok-live-connector');
+    const geracao = ++this.geracao;
     // A conexão anterior (se houver) não pode mais disparar nada
     if (this.connection) this.connection.removeAllListeners?.();
     this.connection = this.criarConexao
       ? this.criarConexao(config.tiktokUsername)
-      // A 2.4 exige o objeto de opções: sem ele, o construtor lança TypeError e a live
-      // real quebrava ao conectar (desde a atualização para a 2.4.2, em 21/07/2026).
+      // A 2.4 exige o objeto de opções: sem ele, o construtor lança TypeError e a live real não conecta.
       : new TikTokLiveConnection(config.tiktokUsername, { processInitialData: true, fetchRoomInfoOnConnect: true });
+    const conexao = this.connection;
+    this.segurando = [];
 
     this.#ouvir(WebcastEvent.GIFT, 'gift', (data) => {
       const presente = normalizarPresente(data);
@@ -363,27 +475,45 @@ export class TikTokSource extends EventEmitter {
     this.#ouvir(WebcastEvent.LIKE, 'like', (data) => this.#onLike(data));
     this.#ouvir(WebcastEvent.CHAT, 'chat', (data) => this.emit('comment', normalizarComentario(data)));
 
-    this.connection.on(WebcastEvent.STREAM_END, () => {
+    conexao.on(WebcastEvent.STREAM_END, () => {
       log('tiktok', 'a live terminou ou foi suspensa pelo TikTok');
     });
     // A biblioteca só emite erro se houver ouvinte; sem ele, falhas (inclusive de decodificação,
     // que denunciariam mudança de formato) sumiam sem rastro. Loga no máximo 1 a cada 30s.
-    this.connection.on(ControlEvent.ERROR, (err) => {
+    conexao.on(ControlEvent.ERROR, (err) => {
       if (Date.now() - this.ultimoErroLog < 30000) return;
       this.ultimoErroLog = Date.now();
       log('tiktok', `erro na conexão: ${err?.info || ''} ${err?.exception?.message || ''}`.trim());
     });
-    this.connection.on(ControlEvent.DISCONNECTED, () => {
-      if (this.stopped) return;
+    conexao.on(ControlEvent.DISCONNECTED, () => {
+      if (this.stopped || conexao !== this.connection) return;
       log('tiktok', 'Desconectado da live.');
       this.emit('disconnected');
       this.#agendarReconexao();
     });
 
-    const state = await this.connection.connect();
+    let state;
+    try {
+      state = await conexao.connect();
+    } catch (e) {
+      if (conexao === this.connection) this.segurando = null; // o lote de uma conexão falha não vale
+      throw e;
+    }
+    // Uma conexão que terminou depois do stop() (ou de outra tentativa mais nova) não pode
+    // "ressuscitar" o bot: antes ela emitia connected mesmo com o programa encerrando.
+    if (this.stopped || geracao !== this.geracao) {
+      conexao.removeAllListeners?.();
+      Promise.resolve(conexao.disconnect?.()).catch(() => {});
+      return;
+    }
     this.reconnectAttempt = 0;
+    const { novaSala, primeira } = this.#entrarNaSala(state?.roomId);
     log('tiktok', `${reconexao ? 'Reconectado' : 'Conectado'} à live de @${config.tiktokUsername} (roomId ${state?.roomId})`);
-    this.emit('connected', { mode: 'live', roomId: state?.roomId });
+    this.emit('connected', { mode: 'live', roomId: state?.roomId, novaSala, primeira });
+    // Só agora o lote inicial é liberado, já na sessão certa
+    const segurados = this.segurando || [];
+    this.segurando = null;
+    for (const processar of segurados) processar();
   }
 
   // Tenta de novo até conseguir (ou até stop()). Antes era uma tentativa só: se a live ainda

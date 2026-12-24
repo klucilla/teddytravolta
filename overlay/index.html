@@ -235,7 +235,7 @@
   // conectar). Sem isso o banner prometia "o Teddy responde você" com a IA desligada.
   const MENSAGENS = [
     { texto: '🌹 Manda uma rosa e o Teddy fala seu nome!' },
-    { texto: '🎁 Presente de 100+ coins = festa completa com vinheta!' },
+    { texto: '🎁 Presente de 100+ coins = festa completa com vinheta!', se: 'temVinheta' },
     { texto: '➕ Segue o canal e o Teddy te agradece na hora!', se: 'agradeceFollows' },
     { texto: '🍸 Compartilha a live e ganha um brinde do Teddy!' },
     { texto: '❤️ Manda likes que o Teddy capricha no moonwalk!', se: 'agradeceLikes' },
@@ -381,8 +381,11 @@
   }
 
   // ===== WebSocket com reconexão =====
+  // Senha opcional (OVERLAY_TOKEN): a fonte do OBS abre http://localhost:3000/?token=...
+  // e a página repassa o token para a conexão do WebSocket.
+  const tokenOverlay = new URLSearchParams(location.search).get('token');
   function connect() {
-    const ws = new WebSocket('ws://' + location.host);
+    const ws = new WebSocket('ws://' + location.host + '/' + (tokenOverlay ? '?token=' + encodeURIComponent(tokenOverlay) : ''));
     ws.onmessage = (ev) => {
       try {
         const data = JSON.parse(ev.data);

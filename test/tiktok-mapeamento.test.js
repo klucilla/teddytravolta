@@ -36,7 +36,7 @@ test('presente grande: valor e nome saem de data.gift', () => {
     repeatEnd: 0,
   });
   assert.deepEqual(normalizarPresente(data), {
-    user: 'Ana', id: '7001', giftName: 'Galáxia', coins: 1000, repeatCount: 1,
+    user: 'Ana', id: '7001', giftName: 'Galáxia', coins: 1000, repeatCount: 1, valorConhecido: true,
   });
 });
 
@@ -69,7 +69,7 @@ test('formato antigo (2.1.0, campos achatados) continua funcionando', () => {
   const user = { nickname: 'Eva', uniqueId: 'eva' };
   assert.deepEqual(
     normalizarPresente({ user, giftType: 1, repeatEnd: true, repeatCount: 3, diamondCount: 5, giftName: 'Coração' }),
-    { user: 'Eva', id: 'eva', giftName: 'Coração', coins: 15, repeatCount: 3 }
+    { user: 'Eva', id: 'eva', giftName: 'Coração', coins: 15, repeatCount: 3, valorConhecido: true }
   );
   assert.equal(normalizarComentario({ user, comment: 'oi' }).text, 'oi');
   assert.equal(normalizarEspectadores({ viewerCount: 30 }), 30);

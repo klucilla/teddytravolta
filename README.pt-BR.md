@@ -144,6 +144,19 @@ Se a conexão com a live cair, o sistema reconecta sozinho e continua tentando (
 formato do 1º evento de cada tipo: se o TikTok ou a biblioteca mudarem o formato, dá
 para ver na hora.
 
+Também dá para **iniciar o programa antes de abrir a live**: ele espera e conecta
+sozinho quando a live começar (`TIKTOK_WAIT_FOR_LIVE=true`, o padrão). Enquanto a live
+estiver fechada ou caída, o Teddy não puxa papo nem lança desafio.
+
+Se você encerrar uma live e abrir **outra** sem fechar o programa, ele percebe que é uma
+sala nova e zera a meta, os agradecimentos e os contadores. Se for só uma queda e volta
+na **mesma** live, tudo é mantido.
+
+**Se a voz cair no meio da live** (Edge TTS fora do ar), o sistema para de insistir por
+1 minuto e usa **falas genéricas de reserva** ("Valeu pelo presente, você é demais!"),
+geradas e guardadas no cache enquanto a voz funcionava. O card e a cena continuam
+normais.
+
 **Transmitindo para o TikTok:** se sua conta tem acesso RTMP, pegue a chave em
 `livecenter.tiktok.com/producer` (ela muda a cada transmissão) e use em OBS →
 Configurações → Transmissão → Personalizado. Sem chave, o plano B é o **TikTok LIVE
@@ -209,7 +222,7 @@ As opções documentadas como "0 desliga" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS
 | `Edge TTS WebSocket error: Unexpected server response: 403` | A Microsoft mudou o protocolo do Edge TTS e recusa versões antigas da `msedge-tts`. Atualize o projeto (`git pull` + `npm install`; a v1.1.1 exige a 2.1.1+). Se voltar a acontecer, `npm update msedge-tts` |
 | `spawn ffmpeg ENOENT` ou "ffplay não encontrado" | O FFmpeg não está no PATH. Reinstale com `winget install Gyan.FFmpeg.Essentials` e abra um terminal novo. Sem ele o sistema roda, mas sem bordão e sem medir a duração das falas |
 | `OBS indisponível (ECONNREFUSED)` | OBS fechado ou WebSocket desativado |
-| Não conecta na live | A live precisa estar **ao vivo**; confira o `TIKTOK_USERNAME` (sem @) |
+| Não conecta na live | Com `TIKTOK_WAIT_FOR_LIVE=true` ele fica esperando a live abrir ("ainda não está no ar"). Se não conectar mesmo com a live aberta, confira o `TIKTOK_USERNAME` (sem @) |
 | Overlay em branco no OBS | Rode o sistema antes, ou botão direito na fonte → **Atualizar** |
 | Comentários ignorados pela IA | Ollama fechado ou modelo frio — veja `LLM_TIMEOUT_MS`/`LLM_KEEP_ALIVE` |
 | Likes não disparam o moonwalk | Até a v1.0.0 cada lote de likes contava como 1 (atualize). O TikTok também envia likes de forma imprevisível, e o acúmulo por pessoa zera após 5 min sem curtir; por isso o moonwalk também entra no rodízio de danças |
