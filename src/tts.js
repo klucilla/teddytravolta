@@ -1,7 +1,7 @@
 // Edge TTS (gratuito, sem API key) com cache de áudios em disco.
 // Gera MP3 em assets/audio/cache/<hash-da-frase>.mp3 e reusa se já existir.
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
@@ -50,6 +50,11 @@ export const disjuntorTts = {
       log('tts', `Edge TTS falhou ${falhasSeguidasTts} vezes seguidas: voz pela rede em pausa por ${PAUSA_TTS_MS / 1000}s (o cache continua valendo)`);
     }
   },
+  /** Força a pausa (estúdio de ensaio: simula o Edge TTS fora do ar). */
+  forcarPausa(ms) {
+    ttsPausadoAte = Date.now() + ms;
+    log('tts', `voz pela rede em pausa forçada por ${Math.round(ms / 1000)}s (ensaio)`);
+  },
   /** Só para testes: volta ao estado inicial. */
   reiniciar() {
     falhasSeguidasTts = 0;
@@ -69,6 +74,9 @@ export const FRASES_RESERVA = {
   milestone: ['A pista tá cheia! Valeu, galera!'],
   challenge_win: ['Temos um campeão! Parabéns!'],
   idle: ['Comenta aí, a pista tá esperando!'],
+  retorno: ['Olha quem voltou pra pista! Que bom te ver de novo!'],
+  coletiva: ['Sejam bem-vindos à pista!'],
+  memoria: ['Combinado!'],
 };
 
 /**
@@ -158,6 +166,49 @@ async function synthesizeAgora(text) {
   await fs.writeFile(tmp, buffer);
   await fs.rename(tmp, file);
   return file;
+}
+
+// Falas pessoais (memória de espectadores: "olha quem voltou: X, terceira noite") não vão
+// para o cache por hash nem para o log: viram um arquivo temporário, apagado depois de
+// tocar (e varrido na inicialização, periodicamente e no encerramento).
+const vozTemporariaDir = () => path.join(config.dadosDir, 'voz-temporaria');
+
+/** O arquivo é uma fala pessoal temporária? */
+export function ehVozTemporaria(file) {
+  return path.dirname(path.resolve(file)) === path.resolve(vozTemporariaDir());
+}
+
+/** Gera a fala num arquivo temporário (sem cache, sem o texto no log). */
+export async function sintetizarTemporario(text) {
+  await fs.mkdir(vozTemporariaDir(), { recursive: true });
+  log('tts', 'gerando fala pessoal (sem cache; texto fora do log)');
+  const buffer = await synthBuffer(text);
+  const file = path.join(vozTemporariaDir(), `${randomBytes(12).toString('hex')}.mp3`);
+  await fs.writeFile(file, buffer);
+  return file;
+}
+
+/** Apaga uma fala temporária (sem erro se já não existir). */
+export async function apagarVozTemporaria(file) {
+  if (ehVozTemporaria(file)) await fs.unlink(file).catch(() => {});
+}
+
+/** Varre as falas temporárias com mais de `idadeMs` (0 = todas). */
+export async function limparVozTemporaria(idadeMs = 0) {
+  const nomes = await fs.readdir(vozTemporariaDir()).catch(() => null);
+  if (!nomes) return 0;
+  let apagados = 0;
+  for (const nome of nomes) {
+    const file = path.join(vozTemporariaDir(), nome);
+    try {
+      if (idadeMs > 0 && Date.now() - (await fs.stat(file)).mtimeMs < idadeMs) continue;
+      await fs.unlink(file);
+      apagados++;
+    } catch {
+      // em uso ou já apagado
+    }
+  }
+  return apagados;
 }
 
 /**

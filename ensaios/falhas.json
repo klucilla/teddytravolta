@@ -1,0 +1,86 @@
+{
+  "nome": "Falhas no meio da live",
+  "descricao": "A voz fica fora do ar por 1 minuto; a live cai e volta na mesma sala (quem já seguiu não é agradecido de novo); depois abre uma live nova (agradece de novo).",
+  "sala": "ensaio-falhas",
+  "eventos": [
+    {
+      "t": 0,
+      "tipo": "espectadores",
+      "total": 15
+    },
+    {
+      "t": 1,
+      "tipo": "follow",
+      "quem": "SeguidorUm"
+    },
+    {
+      "t": 2,
+      "tipo": "presente",
+      "quem": "TeddyFan",
+      "presente": "Rosa",
+      "coins": 1
+    },
+    {
+      "t": 4,
+      "tipo": "voz_fora",
+      "segundos": 60
+    },
+    {
+      "t": 5,
+      "tipo": "presente",
+      "quem": "CapitaoBaile",
+      "presente": "Coroa",
+      "coins": 199
+    },
+    {
+      "t": 8,
+      "tipo": "queda"
+    },
+    {
+      "t": 9,
+      "tipo": "presente",
+      "quem": "PerdidoNaQueda",
+      "presente": "Rosa",
+      "coins": 1
+    },
+    {
+      "t": 10,
+      "tipo": "aguardar_conexao"
+    },
+    {
+      "t": 11,
+      "tipo": "follow",
+      "quem": "SeguidorUm"
+    },
+    {
+      "t": 12,
+      "tipo": "follow",
+      "quem": "SeguidorDois"
+    },
+    {
+      "t": 14,
+      "tipo": "nova_sala",
+      "sala": "ensaio-falhas-2"
+    },
+    {
+      "t": 15,
+      "tipo": "aguardar_conexao"
+    },
+    {
+      "t": 16,
+      "tipo": "follow",
+      "quem": "SeguidorUm"
+    }
+  ],
+  "fim_apos": 90,
+  "esperado": {
+    "anuncia": [
+      "gift:CapitaoBaile",
+      "follow:SeguidorDois"
+    ],
+    "nao_anuncia": [
+      "gift:PerdidoNaQueda"
+    ],
+    "minimo_anuncios": 5
+  }
+}

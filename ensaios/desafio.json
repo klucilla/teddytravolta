@@ -1,0 +1,17 @@
+{
+  "nome": "Desafio-relâmpago",
+  "descricao": "Lança um desafio TEDDY: quem só cumprimenta não vence; o primeiro a mandar só a palavra vence. Os comentários vêm depois do anúncio (a janela abre quando o Teddy anuncia).",
+  "sala": "ensaio-desafio",
+  "eventos": [
+    { "t": 1, "tipo": "desafio", "gatilho": "TEDDY" },
+    { "t": 10, "tipo": "comentario", "quem": "DiscoFan42", "texto": "boa noite Teddy" },
+    { "t": 11, "tipo": "comentario", "quem": "GiraGlobo", "texto": "TEDDY123" },
+    { "t": 12, "tipo": "comentario", "quem": "LunaDaPista", "texto": "TEDDY!!!" },
+    { "t": 13, "tipo": "comentario", "quem": "BrilhoNeon", "texto": "TEDDY" }
+  ],
+  "fim_apos": 60,
+  "esperado": {
+    "anuncia": ["challenge", "challenge_win:LunaDaPista"],
+    "nao_anuncia": ["challenge_win:BrilhoNeon", "challenge_win:DiscoFan42", "challenge_win:GiraGlobo"]
+  }
+}

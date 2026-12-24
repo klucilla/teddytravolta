@@ -33,6 +33,18 @@ export function idDe(user) {
   return null;
 }
 
+/**
+ * Id NUMÉRICO estável do TikTok (idStr/id), ou null. Diferente de idDe(): sem cair no
+ * displayId/uniqueId, que a pessoa pode trocar — a memória de espectadores só usa este.
+ */
+export function idNumericoDe(user) {
+  for (const c of [user?.idStr, user?.id]) {
+    const v = String(c ?? '').trim();
+    if (/^\d{1,25}$/.test(v) && !/^0+$/.test(v)) return v;
+  }
+  return null;
+}
+
 // Opções da conexão real. A tiktok-live-connector 2.4 lê `options.processInitialData` sem
 // valor padrão: criar a conexão sem este objeto quebrava com TypeError na hora de conectar
 // (desde a atualização para a 2.4.2, em 21/07/2026). Nenhum teste pegava porque todos usavam
@@ -107,6 +119,7 @@ export function normalizarPresente(data) {
   return {
     user: nomeDe(data.user),
     id: idDe(data.user),
+    idNum: idNumericoDe(data.user),
     giftName: g.name || g.giftName || data.giftName || 'presente',
     coins: valor * repeat,
     repeatCount: repeat,
@@ -114,9 +127,16 @@ export function normalizarPresente(data) {
   };
 }
 
-/** Comentário -> { user, id, text }. */
+/** Comentário -> { user, id, idNum, text, criadoEm, msgId }. */
 export function normalizarComentario(data) {
-  return { user: nomeDe(data.user), id: idDe(data.user), text: String(data.content ?? data.comment ?? '') };
+  return {
+    user: nomeDe(data.user),
+    id: idDe(data.user),
+    idNum: idNumericoDe(data.user),
+    text: String(data.content ?? data.comment ?? ''),
+    criadoEm: data.common?.createTime, // texto: ms (13 dígitos) ou s (10)
+    msgId: data.common?.msgId,
+  };
 }
 
 /** Espectadores na sala (o esquema novo manda como texto). */
@@ -130,7 +150,7 @@ export function normalizarLikes(data) {
   return { user: nomeDe(data.user), id: idDe(data.user), count: faixa(Number(data.count ?? data.likeCount), 1, 100000) };
 }
 
-/** Follow, share e entrada na sala -> { user, id }. */
+/** Follow, share e entrada na sala -> { user, id, idNum }. */
 export function normalizarPessoa(data) {
-  return { user: nomeDe(data.user), id: idDe(data.user) };
+  return { user: nomeDe(data.user), id: idDe(data.user), idNum: idNumericoDe(data.user) };
 }

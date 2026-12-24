@@ -1,0 +1,33 @@
+{
+  "nome": "Rajada de presentes",
+  "descricao": "15 rosas de uma vez, uma Galáxia logo depois e 5 follows batendo a meta: a Galáxia e a meta passam na frente das rosas.",
+  "sala": "ensaio-rajada",
+  "eventos": [
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa1", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa2", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa3", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa4", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa5", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa6", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa7", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa8", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa9", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa10", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa11", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa12", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa13", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa14", "presente": "Rosa", "coins": 1 },
+    { "t": 1, "tipo": "presente", "quem": "FaDaRosa15", "presente": "Rosa", "coins": 1 },
+    { "t": 2, "tipo": "presente", "quem": "MissDiscoBall", "presente": "Galáxia", "coins": 1000 },
+    { "t": 3, "tipo": "follow", "quem": "SeguidorA" },
+    { "t": 3, "tipo": "follow", "quem": "SeguidorB" },
+    { "t": 3, "tipo": "follow", "quem": "SeguidorC" },
+    { "t": 3, "tipo": "follow", "quem": "SeguidorD" },
+    { "t": 3, "tipo": "follow", "quem": "SeguidorE" }
+  ],
+  "fim_apos": 240,
+  "esperado": {
+    "anuncia": ["gift:MissDiscoBall", "meta"],
+    "antes": [["gift:MissDiscoBall", "gift:FaDaRosa15"], ["meta", "gift:FaDaRosa15"]]
+  }
+}

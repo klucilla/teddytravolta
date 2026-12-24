@@ -2,6 +2,69 @@
 
 **🇺🇸 English** · [🇧🇷 Português](#-português)
 
+## v1.3.0 — 2026-12-20
+
+New features: the fourth phase of the December 2026 external audit. All of them are **off
+by default** and are turned on in `.env`. Full guide:
+[docs/extra-features.md](docs/extra-features.md).
+
+### Added
+- **Rehearsal studio** (`npm run ensaio`). It plays a script of events on the real Teddy
+  (queue, voice, overlay and, optionally, OBS) on a schedule, with simulated failures
+  (connection drop, new room, voice down). The events are built in TikTok's real protocol
+  format and go through the same parsing as a live. The regular simulator can't do that.
+  Modes: real voice, `--mudo`, `--sem-obs` and `--seco` (no voice, no AI, offline), plus
+  `--velocidade`. At the end it prints a report and saves it. It comes with four sample
+  scripts, and each one also runs as an automated test.
+- **Operator panel** (`PAINEL_ENABLED`). It is a password-protected page that only this
+  computer can open. It can pause and resume Teddy (the current line finishes and nothing
+  is lost) and interrupt the current line, which also takes the card and the temporary
+  scene off the air. It can silence the live AI, suspend chat replies, launch a challenge
+  and skip to the next dance. It shows the queue, the connection, the goal and the extras.
+  Security: it listens only on `127.0.0.1`, checks the exact host, takes the password as a
+  bearer token compared in constant time, checks the origin on commands, and uses a strict
+  CSP.
+- **Viewer memory** (`MEMORIA_ENABLED`, **opt-in only**). Viewers who send `!lembrar` get
+  greeted when they come back to another live ("third night, reserved seat!").
+  `!esquecer` deletes them right away. It stores only a pseudonymous key (an HMAC of the
+  numeric TikTok id with a local secret) and dates, never nicknames, chat text or gifts. The
+  data lives outside the project folder and is deleted after `MEMORIA_RETENCAO_DIAS` (180 by
+  default). Names never go into the log or the audio cache. The `npm run memoria` command
+  shows statistics, forgets one viewer or deletes everything. The memory uses the built-in
+  `node:sqlite` and needs Node 22.13+. On older Node it turns itself off.
+- **Automatic director** (`DIRETOR_ENABLED`). It replaces the fixed idle and challenge
+  timers. It reads the pace of the live:
+  - busy chat: stays quiet;
+  - many people joining: a group welcome that names no one;
+  - warm chat: launches a flash challenge;
+  - quiet chat: strikes up conversation.
+
+  It acts only with the live on air and the queue empty, and never stacks lines.
+- **Clip center** (`CORTES_ENABLED`). With OBS recording, it marks highlights on the
+  recording's clock: big gift, challenge winner, goal, audience milestone and like storm.
+  With Hybrid MP4 it also adds chapters in the file. Teddy **never** starts or stops the
+  recording. After the live, `npm run cortes -- <recording.mp4>` cuts the vertical clips
+  and writes a `legendas.txt` with suggested captions. Posting stays manual.
+- Local data folder outside the project: `%LOCALAPPDATA%\TeddyTravolta` by default, which
+  `TEDDY_DADOS_DIR` changes. It keeps live data out of Git and cloud backups.
+- Documentation: an extra-features guide, a privacy notice (LGPD/GDPR) with a ready-made
+  text for your bio, and the new options in `.env.example`.
+
+### Changed
+- `index.js` now uses a reusable assembly (`teddy.js`), which the rehearsal studio shares.
+  Features start through `extras.js`, and an extra that fails to start never takes the live
+  down.
+- The orchestration has a single listening point (event, announcement, end, discard, live)
+  that the extras subscribe to.
+- The first TikTok Shop event received is logged, to map its format.
+
+### Verified
+- 139 automated tests, lint and type check clean. CI passed on Windows and Ubuntu with
+  Node 22 and 24.
+- Panel tested in a browser with the simulator. Interrupt tested with the real `ffplay`
+  (300–900 ms, and the next line plays normally).
+- The clip cutting was tested end to end on a generated vertical video.
+
 ## v1.2.1 — 2026-12-20
 
 Architecture and quality: the third phase of the December 2026 external audit.
@@ -259,6 +322,70 @@ First public release.
 ---
 
 ## 🇧🇷 Português
+
+## v1.3.0 — 2026-12-20
+
+Funcionalidades novas: a quarta fase da auditoria externa de dezembro de 2026. Todas vêm
+**desligadas** e ligam no `.env`. Guia completo:
+[docs/funcionalidades-extras.md](docs/funcionalidades-extras.md).
+
+### Adicionado
+- **Estúdio de ensaio** (`npm run ensaio`). Toca um roteiro de eventos no Teddy de verdade
+  (fila, voz, overlay e, se quiser, OBS), com hora marcada e falhas simuladas (queda, nova
+  sala, voz fora). Os eventos são montados no formato real do protocolo do TikTok e passam
+  pela mesma leitura da live, o que o simulador comum não faz. Modos: voz real, `--mudo`,
+  `--sem-obs` e `--seco` (sem voz e sem IA, offline), além de `--velocidade`. No fim,
+  mostra um relatório e o salva. Vem com quatro roteiros de exemplo, e cada um também roda
+  como teste automático.
+- **Painel do operador** (`PAINEL_ENABLED`). É uma página só deste computador, com senha.
+  Dá para pausar e retomar o Teddy (a fala atual termina e nada se perde) e interromper a
+  fala atual, o que também tira o card e a cena temporária do ar. Dá também para silenciar
+  a IA, suspender as respostas ao chat, lançar um desafio e passar para a próxima dança. A
+  página mostra a fila, a conexão, a meta e as extras. Segurança: só escuta em
+  `127.0.0.1`, confere o host exato, recebe a senha como token Bearer comparado em tempo
+  constante, confere a origem nos comandos e usa CSP rígida.
+- **Memória de espectadores** (`MEMORIA_ENABLED`, **só por adesão**). Quem manda
+  `!lembrar` é cumprimentado ao voltar em outra live ("terceira noite, cadeira cativa!").
+  `!esquecer` apaga na hora. Guarda só uma chave pseudônima (HMAC do id numérico do TikTok
+  com um segredo local) e datas, nunca apelido, texto do chat ou presentes. Os dados ficam
+  fora da pasta do projeto e são apagados depois de `MEMORIA_RETENCAO_DIAS` (180 por
+  padrão). Os nomes não vão para o log nem para o cache de áudio. O comando
+  `npm run memoria` mostra estatísticas, esquece uma pessoa ou apaga tudo. A memória usa o
+  `node:sqlite` embutido e exige Node 22.13+. Em Node mais antigo, ela se desliga sozinha.
+- **Diretor automático** (`DIRETOR_ENABLED`). Substitui os timers fixos de ocioso e
+  desafio. Ele lê o ritmo da live:
+  - chat agitado: fica quieto;
+  - muita gente entrando: boas-vindas coletivas, sem nomes;
+  - chat morno: lança o desafio-relâmpago;
+  - chat parado: puxa papo.
+
+  Só age com a live no ar e a fila vazia, e nunca empilha falas.
+- **Central de cortes** (`CORTES_ENABLED`). Com o OBS gravando, marca os destaques no tempo
+  da gravação: presentão, vencedor do desafio, meta, marco de audiência e chuva de likes.
+  Em MP4 híbrido, também cria capítulos no arquivo. O Teddy **nunca** inicia nem para a
+  gravação. Depois da live, `npm run cortes -- <gravação.mp4>` recorta os clipes verticais
+  e escreve um `legendas.txt` com legendas sugeridas. A postagem continua manual.
+- Pasta de dados local, fora do projeto: `%LOCALAPPDATA%\TeddyTravolta` por padrão, que
+  `TEDDY_DADOS_DIR` troca. Assim os dados da live não vão para o Git nem para o backup na
+  nuvem.
+- Documentação: guia das funcionalidades extras, aviso de privacidade (LGPD) com um texto
+  pronto para a bio e as opções novas no `.env.example`.
+
+### Alterado
+- O `index.js` passou a usar uma montagem reutilizável (`teddy.js`), que o estúdio de
+  ensaio também usa. As funcionalidades sobem pelo `extras.js`, e uma extra que falha ao
+  ligar nunca derruba a live.
+- A orquestração ganhou um ponto de escuta único (evento, anúncio, fim, descarte, live),
+  que as extras assinam.
+- O primeiro evento de loja do TikTok (TikTok Shop) recebido é registrado no log, para
+  mapear o formato.
+
+### Verificado
+- 139 testes automáticos, com lint e checagem de tipos limpos. O CI passou em Windows e
+  Ubuntu, com Node 22 e 24.
+- O painel foi testado no navegador com o simulador. A interrupção foi testada com o
+  `ffplay` real (300 a 900 ms, e a fala seguinte toca normalmente).
+- O recorte de cortes foi testado de ponta a ponta com um vídeo vertical gerado.
 
 ## v1.2.1 — 2026-12-20
 

@@ -3,7 +3,7 @@
 // Todo processo tem prazo: um player pendurado segurava a fila para sempre (o Teddy
 // emudecia até o fim da live, e o ocioso e o desafio paravam junto, porque esperam a fila).
 import { spawn } from 'node:child_process';
-import { log } from './config.js';
+import { config, log } from './config.js';
 
 let ffplayAvailable = null;
 let falhasSeguidasFfplay = 0;
@@ -91,20 +91,29 @@ function checkFfplay() {
 /**
  * Roda um player e resolve com o resultado — inclusive quando estoura o prazo (aí ele é
  * encerrado). Só rejeita se o processo nem conseguiu ser criado.
- * @returns {Promise<{ ok: boolean, code: number|null, estourou: boolean, ms: number }>}
+ * @returns {Promise<{ ok: boolean, code: number|null, estourou: boolean, interrompido: boolean, ms: number }>}
  */
-function tocarCom(cmd, args, opts, prazoMs) {
+function tocarCom(cmd, args, opts, prazoMs, signal) {
   return new Promise((resolve, reject) => {
     const inicio = Date.now();
     const p = spawn(cmd, args, { stdio: 'ignore', ...opts });
     tocando = p;
     let estourou = false;
+    let interrompido = false;
     const watchdog = setTimeout(() => {
       estourou = true;
       p.kill();
     }, prazoMs);
+    // Interrupção pelo operador: encerra este processo; não é falha nem prazo estourado
+    const aoAbortar = () => {
+      interrompido = true;
+      p.kill();
+    };
+    signal?.addEventListener('abort', aoAbortar, { once: true });
+    if (signal?.aborted) aoAbortar(); // abortado entre o play() e o spawn: o evento já passou
     const fim = () => {
       clearTimeout(watchdog);
+      signal?.removeEventListener('abort', aoAbortar);
       if (tocando === p) tocando = null;
     };
     p.on('error', (e) => {
@@ -115,14 +124,14 @@ function tocarCom(cmd, args, opts, prazoMs) {
       fim();
       const ms = Date.now() - inicio;
       if (estourou) log('player', `${cmd} passou de ${Math.round(prazoMs / 1000)}s e foi encerrado`);
-      else if (code) log('player', `${cmd} saiu com código ${code}`);
-      resolve({ ok: !estourou && code === 0, code, estourou, ms });
+      else if (code && !interrompido) log('player', `${cmd} saiu com código ${code}`);
+      resolve({ ok: !estourou && !interrompido && code === 0, code, estourou, interrompido, ms });
     });
   });
 }
 
-function playWithFfplay(file, prazoMs) {
-  return tocarCom('ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', file], {}, prazoMs);
+function playWithFfplay(file, prazoMs, signal) {
+  return tocarCom('ffplay', ['-nodisp', '-autoexit', '-loglevel', 'quiet', file], {}, prazoMs, signal);
 }
 
 // Fallback nativo: WPF MediaPlayer via PowerShell (suporta MP3, sem janela).
@@ -130,7 +139,7 @@ function playWithFfplay(file, prazoMs) {
 // tipográficas (’ ‘) como aspas simples, e um caminho com "D’Ávila" quebrava o comando.
 // Se o arquivo não abrir em 5s (MP3 corrompido, Windows N sem Media Feature Pack), desiste
 // em vez de ficar esperando a duração para sempre.
-function playWithPowerShell(file, prazoMs) {
+function playWithPowerShell(file, prazoMs, signal) {
   const script = `
     Add-Type -AssemblyName PresentationCore;
     $p = New-Object System.Windows.Media.MediaPlayer;
@@ -145,7 +154,8 @@ function playWithPowerShell(file, prazoMs) {
     'powershell',
     ['-NoProfile', '-NonInteractive', '-Command', script],
     { env: { ...process.env, TEDDY_AUDIO_FILE: file } },
-    prazoMs + 6000 // + o tempo de abrir o PowerShell e carregar o arquivo
+    prazoMs + 6000, // + o tempo de abrir o PowerShell e carregar o arquivo
+    signal
   );
 }
 
@@ -170,12 +180,28 @@ export function terminouCedoDemais(r, esperadoSeg) {
  * Toca o arquivo de áudio e só resolve quando terminar (essencial p/ fila).
  * `maxSeconds`: prazo máximo (a fila passa a duração medida + folga); sem ele, 2 minutos.
  * `esperadoSeg`: duração medida do áudio, quando conhecida (detecta o "tocou" falso).
+ * `signal`: interrompe (painel). Interrompido não aciona o reserva nem conta como falha.
  * Nunca rejeita: devolve se o áudio tocou de fato. Antes uma falha do ffplay contava como
  * sucesso — o Teddy ficava mudo e o sistema seguia como se tivesse falado.
+ * @param {string} file
+ * @param {{ maxSeconds?: number, esperadoSeg?: number, signal?: AbortSignal }} [opcoes]
  * @returns {Promise<{ ok: boolean, via: string, motivo?: string }>}
  */
-export async function play(file, { maxSeconds = 120, esperadoSeg = 0 } = {}) {
+export async function play(file, { maxSeconds = 120, esperadoSeg = 0, signal } = {}) {
+  const INTERROMPIDO = { ok: false, via: 'nenhum', motivo: 'interrompido' };
   if (encerrando) return { ok: false, via: 'nenhum', motivo: 'encerrando' };
+  if (signal?.aborted) return INTERROMPIDO;
+  if (config.audioMudo) {
+    // Ensaio sem som: segura o tempo da fala (o overlay e as cenas seguem o ritmo real)
+    await new Promise((resolve) => {
+      const t = setTimeout(resolve, Math.min(esperadoSeg || 2, maxSeconds) * 1000);
+      signal?.addEventListener('abort', () => {
+        clearTimeout(t);
+        resolve(undefined);
+      }, { once: true });
+    });
+    return signal?.aborted ? INTERROMPIDO : { ok: true, via: 'mudo' };
+  }
   const prazoMs = Math.max(1, maxSeconds) * 1000;
   if (ffplayAvailable === null) {
     ffplayAvailable = await checkFfplay();
@@ -184,7 +210,7 @@ export async function play(file, { maxSeconds = 120, esperadoSeg = 0 } = {}) {
   if (ffplayAvailable) {
     let r = null;
     try {
-      r = await playWithFfplay(file, prazoMs);
+      r = await playWithFfplay(file, prazoMs, signal);
     } catch (e) {
       log('player', `ffplay não pôde ser iniciado (${e.message}); passando a usar o PowerShell`);
       ffplayAvailable = false;
@@ -198,6 +224,8 @@ export async function play(file, { maxSeconds = 120, esperadoSeg = 0 } = {}) {
         falhasSeguidasFfplay = 0;
         return { ok: true, via: 'ffplay' };
       }
+      // Interrompido pelo operador: nem reserva, nem falha do ffplay
+      if (r.interrompido || signal?.aborted) return { ...INTERROMPIDO, via: 'ffplay' };
       // Encerrado no Ctrl+C: não é falha do ffplay e não conta para deixá-lo de lado
       if (encerrando) return { ok: false, via: 'nenhum', motivo: 'encerrando' };
       if (!deveTentarReserva(r)) {
@@ -212,9 +240,11 @@ export async function play(file, { maxSeconds = 120, esperadoSeg = 0 } = {}) {
     }
   }
   if (encerrando) return { ok: false, via: 'nenhum', motivo: 'encerrando' };
+  if (signal?.aborted) return INTERROMPIDO;
   try {
-    const r = await playWithPowerShell(file, prazoMs);
+    const r = await playWithPowerShell(file, prazoMs, signal);
     if (r.ok) return { ok: true, via: 'powershell' };
+    if (r.interrompido) return { ...INTERROMPIDO, via: 'powershell' };
     return { ok: false, via: 'powershell', motivo: r.estourou ? 'prazo estourado' : `saiu com código ${r.code}` };
   } catch (e) {
     return { ok: false, via: 'powershell', motivo: e.message };

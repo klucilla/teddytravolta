@@ -55,6 +55,41 @@ const IDLE_PHRASES = [
   'Tá afim de ver o moonwalk? Capricha nos likes!',
 ];
 
+// Boas-vindas coletivas (diretor automático): para quem chegou em rajada, sem nomes.
+const COLETIVA_PHRASES = [
+  'Chegou muita gente nova na pista! Sejam bem-vindos ao baile do Teddy! Comenta aí de onde você tá vendo!',
+  'A pista encheu! Boas-vindas pra todo mundo que acabou de chegar! Manda um oi no chat!',
+  'Olha quanta gente chegando! Bem-vindos à festa! Quem é novo por aqui? Comenta aí!',
+];
+
+// Memória de espectadores. Nomes e títulos neutros de gênero ("noite" é que concorda).
+const RETORNO_PHRASES = [
+  'Olha quem voltou: {nome}! Já é a {noite} noite na pista!',
+  '{nome} de volta ao baile! É a {noite} noite com o Teddy!',
+  'Ei, {nome}, você voltou! Essa já é a {noite} noite!',
+];
+const MEMORIA_PHRASES = {
+  aderiu: 'Anotado, {nome}! Na próxima live eu lembro de você. Mudou de ideia? Manda !esquecer.',
+  ja_aderido: 'Já tá anotado, {nome}! O Teddy não esquece quem dança com ele.',
+  esqueceu: 'Pronto, {nome}! Apaguei tudo, pista limpa.',
+};
+const ORDINAIS = ['', 'primeira', 'segunda', 'terceira', 'quarta', 'quinta', 'sexta', 'sétima', 'oitava', 'nona', 'décima'];
+
+/** "terceira", "décima", "12ª" (concorda com "noite"). */
+export function ordinalDaNoite(n) {
+  return ORDINAIS[n] || `${n}ª`;
+}
+
+/** Título por frequência (3+ lives: cadeira cativa; 10+: lenda do globo). */
+export function tituloDaPista(vezes) {
+  if (vezes >= 10) return 'Lenda do Globo de Espelhos!';
+  if (vezes >= 3) return 'Já tem cadeira cativa na pista!';
+  return '';
+}
+
+/** Tipos de fala pessoal: sem IA, sem cache de voz, sem nome nem frase no log. */
+export const TIPOS_PRIVADOS = new Set(['retorno', 'memoria']);
+
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 // Preenche {nome} e {presente}. A função de troca evita que um "$&" no texto vire padrão
@@ -215,6 +250,52 @@ export function buildAnnouncement(event) {
       celebrationSeconds: 0,
       moonwalkSeconds: 8, // cena "moonwalk" (se configurada); estendida até o fim do áudio
       overlaySeconds: 5,
+    };
+  }
+
+  if (event.type === 'coletiva') {
+    return {
+      type: 'coletiva',
+      big: false,
+      nome: 'galera',
+      count: event.count,
+      phrase: pick(COLETIVA_PHRASES), // pode ser trocada pela IA (sem nomes)
+      celebrationSeconds: 0,
+      welcomeSeconds: 4, // cena "boasvindas"; estendida até o fim do áudio
+      overlaySeconds: 5,
+    };
+  }
+
+  if (event.type === 'retorno') {
+    const vezes = Math.max(2, Math.floor(Number(event.vezes) || 2));
+    const titulo = tituloDaPista(vezes);
+    return {
+      type: 'retorno',
+      big: false,
+      privado: true,
+      nome,
+      chaveMemoria: event.chaveMemoria,
+      detalhe: `${vezes}ª noite na pista`,
+      phrase: preencher(pick(RETORNO_PHRASES), { nome, noite: ordinalDaNoite(vezes) }) + (titulo ? ` ${titulo}` : ''),
+      celebrationSeconds: 0,
+      welcomeSeconds: 4, // cena "boasvindas"; estendida até o fim do áudio
+      overlaySeconds: 5,
+    };
+  }
+
+  if (event.type === 'memoria') {
+    const modelo = MEMORIA_PHRASES[event.resultado];
+    if (!modelo) return null;
+    return {
+      type: 'memoria',
+      big: false,
+      privado: true,
+      nome,
+      chaveMemoria: event.chaveMemoria,
+      phrase: preencher(modelo, { nome }),
+      celebrationSeconds: 0,
+      talkSeconds: 3, // cena "fala"
+      overlaySeconds: 0, // sem card: é só a confirmação falada
     };
   }
 

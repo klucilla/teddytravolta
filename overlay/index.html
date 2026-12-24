@@ -269,7 +269,7 @@
     }, 500);
   }, 8000);
 
-  const TIPOS_COM_CARD = ['gift', 'follow', 'share', 'comment', 'join', 'milestone', 'challenge', 'challenge_win', 'meta', 'likes'];
+  const TIPOS_COM_CARD = ['gift', 'follow', 'share', 'comment', 'join', 'retorno', 'coletiva', 'milestone', 'challenge', 'challenge_win', 'meta', 'likes'];
 
   function showAnnouncement(a) {
     // Fala de engajamento no ocioso é só o Teddy falando, sem card. Tipo desconhecido
@@ -296,6 +296,12 @@
     } else if (a.type === 'join') {
       elKicker.textContent = 'Chegou na pista!';
       elPresente.innerHTML = '<span class="emoji">👋</span> bem-vindo à festa';
+    } else if (a.type === 'coletiva') {
+      elKicker.textContent = 'Chegou gente nova!';
+      elPresente.innerHTML = '<span class="emoji">🪩</span> sejam bem-vindos ao baile';
+    } else if (a.type === 'retorno') {
+      elKicker.textContent = 'Voltou pra pista!';
+      elPresente.innerHTML = '<span class="emoji">🪩</span> ' + escapeHtml(a.detalhe || '');
     } else if (a.type === 'milestone') {
       elKicker.textContent = '🎉 Pista cheia! 🎉';
       elPresente.innerHTML = '<span class="emoji">👥</span> espectadores na pista!';
@@ -328,7 +334,16 @@
     if (!a.reapresentado) sparkles(a.big ? 36 : 14);
 
     const seconds = a.overlaySeconds || 5;
-    hideTimer = setTimeout(() => {
+    cardAtual = a;
+    hideTimer = setTimeout(() => esconderCard(a), seconds * 1000);
+  }
+
+  // Tira o card da tela (fim do tempo, ou fala interrompida pelo operador)
+  let cardAtual = null;
+  function esconderCard(a) {
+    {
+      clearTimeout(hideTimer);
+      cardAtual = null;
       card.classList.remove('show', 'big');
       card.classList.add('hide');
       if (a.type === 'challenge') {
@@ -345,7 +360,7 @@
           desafio = null;
         }
       }
-    }, seconds * 1000);
+    }
   }
 
   function sparkles(n) {
@@ -391,6 +406,7 @@
         const data = JSON.parse(ev.data);
         if (data.type === 'overlay_config') { opcoes = data; return; }
         if (data.type === 'meta_progress') { updateMeta(data); return; }
+        if (data.type === 'ocultar_card') { if (cardAtual) esconderCard(cardAtual); return; }
         showAnnouncement(data);
       } catch (e) { console.error(e); }
     };

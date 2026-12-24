@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teddy — Painel do Operador</title>
+<link rel="stylesheet" href="painel.css">
+</head>
+<body>
+<header>
+  <h1>🕺 Teddy Travolta <span>painel do operador</span></h1>
+  <p id="aviso" class="aviso" hidden></p>
+</header>
+
+<main>
+  <section class="cartao" aria-labelledby="t-status">
+    <h2 id="t-status">Agora</h2>
+    <ul class="chips">
+      <li><span class="rotulo">TikTok</span> <b id="s-live">—</b></li>
+      <li><span class="rotulo">OBS</span> <b id="s-obs">—</b></li>
+      <li><span class="rotulo">IA</span> <b id="s-ia">—</b></li>
+      <li><span class="rotulo">Voz</span> <b id="s-voz">—</b></li>
+      <li><span class="rotulo">Fila</span> <b id="s-fila">—</b></li>
+      <li><span class="rotulo">Espectadores</span> <b id="s-espectadores">—</b></li>
+    </ul>
+  </section>
+
+  <section class="cartao destaque" aria-labelledby="t-falando">
+    <h2 id="t-falando">Falando agora</h2>
+    <p id="falando-quem" class="quem">—</p>
+    <p id="falando-frase" class="frase">O Teddy está quieto.</p>
+    <button id="b-interromper" class="perigo" disabled>⏹ Interromper esta fala</button>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-controles">
+    <h2 id="t-controles">Controles</h2>
+    <div class="botoes">
+      <button id="b-pausar">⏸ Pausar o Teddy</button>
+      <button id="b-retomar">▶ Retomar</button>
+      <button id="b-silenciar">🤐 Silenciar a IA</button>
+      <button id="b-reativar">🗣 Reativar a IA</button>
+      <button id="b-suspender-chat">💬 Suspender respostas ao chat</button>
+      <button id="b-retomar-chat">💬 Retomar respostas ao chat</button>
+      <button id="b-desafio">⚡ Lançar desafio agora</button>
+      <button id="b-danca">🪩 Próxima dança</button>
+    </div>
+    <p id="retorno" class="retorno" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-fila">
+    <h2 id="t-fila">Próximos na fila</h2>
+    <ol id="proximos" class="lista"></ol>
+    <p id="fila-info" class="nota"></p>
+  </section>
+
+  <section class="cartao" aria-labelledby="t-live">
+    <h2 id="t-live">Nesta live</h2>
+    <p id="meta" class="nota">Meta desligada.</p>
+    <p id="desafio" class="nota"></p>
+    <ul id="contadores" class="lista compacta"></ul>
+    <h3>Descartados pela fila</h3>
+    <ul id="descartes" class="lista compacta"></ul>
+    <p id="desempenho" class="nota"></p>
+    <p id="diretor" class="nota"></p>
+    <p id="cortes" class="nota"></p>
+    <p id="memoria" class="nota"></p>
+  </section>
+</main>
+
+<script src="painel.js"></script>
+</body>
+</html>

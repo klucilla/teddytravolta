@@ -1,0 +1,95 @@
+{
+  "nome": "Abertura de live",
+  "descricao": "Os primeiros minutos: gente chegando, presentes, comentários, follow, share e likes. (Likes e respostas a comentários só aparecem com THANK_LIKES=true e a IA ligada.)",
+  "sala": "ensaio-abertura",
+  "eventos": [
+    {
+      "t": 0,
+      "tipo": "espectadores",
+      "total": 6
+    },
+    {
+      "t": 1,
+      "tipo": "entrada",
+      "quem": "LunaDaPista"
+    },
+    {
+      "t": 2,
+      "tipo": "entrada",
+      "quem": "DiscoFan42"
+    },
+    {
+      "t": 3,
+      "tipo": "presente",
+      "quem": "LunaDaPista",
+      "presente": "Rosa",
+      "coins": 1
+    },
+    {
+      "t": 5,
+      "tipo": "comentario",
+      "quem": "DiscoFan42",
+      "texto": "boa noite Teddy!"
+    },
+    {
+      "t": 7,
+      "tipo": "follow",
+      "quem": "GrooveMaster70"
+    },
+    {
+      "t": 9,
+      "tipo": "espectadores",
+      "total": 12
+    },
+    {
+      "t": 11,
+      "tipo": "share",
+      "quem": "VinilVoador"
+    },
+    {
+      "t": 13,
+      "tipo": "likes",
+      "quem": "PassinhoRetro",
+      "quantidade": 60
+    },
+    {
+      "t": 15,
+      "tipo": "presente",
+      "quem": "MissDiscoBall",
+      "presente": "Disco Ball",
+      "coins": 100
+    },
+    {
+      "t": 18,
+      "tipo": "comentario",
+      "quem": "BrilhoNeon",
+      "texto": "faz o moonwalk!"
+    },
+    {
+      "t": 20,
+      "tipo": "entrada",
+      "quem": "NoiteDourada"
+    },
+    {
+      "t": 21,
+      "tipo": "entrada",
+      "quem": "FebreDeSabado"
+    }
+  ],
+  "fim_apos": 90,
+  "esperado": {
+    "anuncia": [
+      "gift:MissDiscoBall",
+      "follow:GrooveMaster70",
+      "share:VinilVoador",
+      "milestone"
+    ],
+    "antes": [
+      [
+        "gift:LunaDaPista",
+        "gift:MissDiscoBall"
+      ]
+    ],
+    "minimo_anuncios": 5
+  }
+}

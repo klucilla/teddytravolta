@@ -133,6 +133,10 @@ Gera uma live falsa completa: presentes, comentários, entradas, rajadas, moment
 calmos, marcos de audiência. Você ouve o personagem, vê as cenas trocando e os cards
 no overlay — sem precisar estar ao vivo.
 
+**Ensaio (antes de cada live):** o `npm run ensaio` toca um roteiro de eventos no formato
+real do TikTok, com voz, overlay e OBS de verdade e falhas simuladas, e no fim mostra um
+relatório. Veja o [estúdio de ensaio](docs/funcionalidades-extras.md#estúdio-de-ensaio).
+
 **Live real:**
 
 1. No `.env`: `SIMULATOR=false` e `TIKTOK_USERNAME=seu_usuario` (sem @)
@@ -178,6 +182,18 @@ Com `LLM_ENABLED=true` e o Ollama rodando (`qwen2.5:7b-instruct`):
   Ollama cair, tudo volta ao fallback de frases fixas sem quebrar, e a IA fica em pausa
   por 30s para a fila não esperar o timeout a cada evento
 
+## Funcionalidades extras (opcionais)
+
+Todas desligadas por padrão. Cada uma liga com uma linha no `.env`. Guia completo:
+[docs/funcionalidades-extras.md](docs/funcionalidades-extras.md).
+
+| Funcionalidade | Liga com | O que faz |
+|---|---|---|
+| 🎛 Painel do operador | `PAINEL_ENABLED=true` | Página só do seu computador, com senha: pausar, interromper a fala, silenciar a IA, lançar desafio, ver a fila |
+| 🧠 Memória de espectadores | `MEMORIA_ENABLED=true` | Quem manda `!lembrar` no chat é cumprimentado ao voltar ("terceira noite, cadeira cativa!"); `!esquecer` apaga na hora |
+| 🎬 Diretor automático | `DIRETOR_ENABLED=true` | Lê o ritmo da live: com o chat agitado fica quieto, com muita gente entrando faz boas-vindas coletivas, com o chat morno lança desafio, com o chat parado puxa papo |
+| ✂️ Central de cortes | `CORTES_ENABLED=true` | Com o OBS gravando, marca os melhores momentos. Depois, `npm run cortes -- <gravação.mp4>` recorta os clipes verticais com legenda sugerida |
+
 ## Configuração (.env)
 
 Veja o [.env.example](.env.example) — todas as opções estão comentadas. Destaques:
@@ -191,6 +207,8 @@ Veja o [.env.example](.env.example) — todas as opções estão comentadas. Des
 | `META_TYPE` / `META_TARGET` | Meta da live (seguidores ou coins) com barra no overlay |
 | `CHALLENGE_EVERY_MIN` | Frequência do desafio-relâmpago |
 | `LLM_*` | IA local: modelo, timeouts, moderação de comentários |
+| `PAINEL_*`, `MEMORIA_*`, `DIRETOR_ENABLED`, `CORTES_ENABLED` | [Funcionalidades extras](docs/funcionalidades-extras.md) (desligadas por padrão) |
+| `TEDDY_DADOS_DIR` | Pasta dos dados locais (padrão: `%LOCALAPPDATA%\TeddyTravolta`, fora do projeto) |
 
 As opções documentadas como "0 desliga" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS`,
 `MILESTONE_EVERY`, `CHALLENGE_EVERY_MIN`, `DANCE_ROTATE_SECONDS`,
@@ -211,6 +229,12 @@ As opções documentadas como "0 desliga" (`WELCOME_EVERY`, `IDLE_PROMPT_SECONDS
   dele só aceita a própria página do overlay, não outros sites abertos no navegador. **Nunca
   exponha o WebSocket do OBS (porta 4455) à internet**, e mantenha seu `.env`
   privado — ele guarda a senha do OBS. Veja o [SECURITY.md](SECURITY.md).
+- **Privacidade (LGPD):** a voz é gerada pelo Edge TTS, um serviço da Microsoft, então as
+  frases faladas, incluindo o apelido de quem interage, saem do seu computador. A memória
+  de espectadores (desligada por padrão) só guarda quem pede com `!lembrar`, como código
+  pseudônimo e datas, e `!esquecer` apaga na hora. Quem faz a live é o responsável pelos
+  dados e deve avisar o público. Veja o
+  [aviso de privacidade](docs/funcionalidades-extras.md#aviso-de-privacidade-lgpd).
 - Este projeto não é afiliado ao TikTok. A API de eventos usada pela
   `tiktok-live-connector` não é oficial e pode mudar sem aviso.
 

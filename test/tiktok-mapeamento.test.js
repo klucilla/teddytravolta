@@ -38,7 +38,7 @@ test('presente grande: valor e nome saem de data.gift', () => {
     repeatEnd: 0,
   });
   assert.deepEqual(normalizarPresente(data), {
-    user: 'Ana', id: '7001', giftName: 'Galáxia', coins: 1000, repeatCount: 1, valorConhecido: true,
+    user: 'Ana', id: '7001', idNum: '7001', giftName: 'Galáxia', coins: 1000, repeatCount: 1, valorConhecido: true,
   });
 });
 
@@ -53,8 +53,16 @@ test('presente em sequência: ignora as repetições e agradece só o fim do com
 });
 
 test('comentário: texto sai de data.content', () => {
-  const data = msg('WebcastChatMessage', { user: usuario('Caio'), content: 'boa noite Teddy!' });
-  assert.deepEqual(normalizarComentario(data), { user: 'Caio', id: '7001', text: 'boa noite Teddy!' });
+  const data = msg('WebcastChatMessage', {
+    common: { msgId: '7300000000000000001', createTime: '1766246400123' },
+    user: usuario('Caio'),
+    content: 'boa noite Teddy!',
+  });
+  // Horário e msgId vêm de common (a memória de espectadores usa para recusar comando velho)
+  assert.deepEqual(normalizarComentario(data), {
+    user: 'Caio', id: '7001', idNum: '7001', text: 'boa noite Teddy!',
+    criadoEm: '1766246400123', msgId: '7300000000000000001',
+  });
 });
 
 test('espectadores: data.total vem como texto', () => {
@@ -71,7 +79,7 @@ test('formato antigo (2.1.0, campos achatados) continua funcionando', () => {
   const user = { nickname: 'Eva', uniqueId: 'eva' };
   assert.deepEqual(
     normalizarPresente({ user, giftType: 1, repeatEnd: true, repeatCount: 3, diamondCount: 5, giftName: 'Coração' }),
-    { user: 'Eva', id: 'eva', giftName: 'Coração', coins: 15, repeatCount: 3, valorConhecido: true }
+    { user: 'Eva', id: 'eva', idNum: null, giftName: 'Coração', coins: 15, repeatCount: 3, valorConhecido: true }
   );
   assert.equal(normalizarComentario({ user, comment: 'oi' }).text, 'oi');
   assert.equal(normalizarEspectadores({ viewerCount: 30 }), 30);

@@ -21,4 +21,9 @@ export default defineConfig([
       'no-var': 'error',
     },
   },
+  {
+    // Código que roda no navegador (página do painel do operador)
+    files: ['painel/**/*.js'],
+    languageOptions: { sourceType: 'script', globals: { ...globals.browser } },
+  },
 ]);

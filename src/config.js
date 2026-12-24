@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -40,6 +41,19 @@ export const desligavel = (v, def, min) => {
 
 export const ROOT_DIR = path.resolve(__dirname, '..');
 export const AUDIO_CACHE_DIR = path.join(ROOT_DIR, 'assets', 'audio', 'cache');
+
+/**
+ * Pasta dos dados que o Teddy gera sobre a live (memória de espectadores, marcações de
+ * cortes, relatórios de ensaio). Fica FORA da pasta do projeto de propósito: assim nunca vai
+ * para o git nem para cópias automáticas do projeto (backup em nuvem, por exemplo).
+ * Padrão: %LOCALAPPDATA%\TeddyTravolta no Windows; ~/.local/share/teddy-travolta fora dele.
+ * TEDDY_DADOS_DIR troca o lugar.
+ */
+export const DADOS_DIR = process.env.TEDDY_DADOS_DIR
+  ? path.resolve(process.env.TEDDY_DADOS_DIR)
+  : process.platform === 'win32'
+    ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'TeddyTravolta')
+    : path.join(os.homedir(), '.local', 'share', 'teddy-travolta');
 
 // Cenas de dança: sem vazias nem repetidas (repetida pesava o sorteio e podia "trocar" para
 // a mesma cena); lista vazia volta ao padrão.
@@ -90,6 +104,34 @@ export const config = {
   // Mostrar o texto dos comentários no console (true) ou só quem comentou (false).
   // Útil para não expor o chat em captura de tela ou em log salvo em arquivo.
   logChat: bool(process.env.LOG_CHAT, true),
+
+  // Pasta dos dados gerados (ver DADOS_DIR); no config para os testes poderem trocar
+  dadosDir: DADOS_DIR,
+
+  // Áudio mudo: o player "toca" esperando a duração, sem som (estúdio de ensaio --mudo)
+  audioMudo: false,
+
+  // ===== Funcionalidades extras (todas DESLIGADAS por padrão) =====
+  // Painel do operador: página só desta máquina, com senha, para ver e controlar a live.
+  painel: {
+    enabled: bool(process.env.PAINEL_ENABLED, false),
+    port: inteiro(process.env.PAINEL_PORT, 3001, { max: 65535 }),
+    token: process.env.PAINEL_TOKEN || '',
+  },
+  // Memória de espectadores: reconhece quem volta (dados só no computador, em DADOS_DIR).
+  memoria: {
+    enabled: bool(process.env.MEMORIA_ENABLED, false),
+    retencaoDias: inteiro(process.env.MEMORIA_RETENCAO_DIAS, 180, { min: 1, max: 3650 }),
+  },
+  // Diretor automático: escolhe entre puxar papo, desafio e boas-vindas coletivas pelo
+  // ritmo do chat e da audiência, no lugar dos timers fixos de ocioso e desafio.
+  diretor: {
+    enabled: bool(process.env.DIRETOR_ENABLED, false),
+  },
+  // Central de cortes: marca os melhores momentos com o tempo da gravação do OBS.
+  cortes: {
+    enabled: bool(process.env.CORTES_ENABLED, false),
+  },
 
   // Bordão "cantado" por TTS (á á á stayin {nome}!) antes da frase, em presentes grandes
   chant: bool(process.env.CHANT, false),

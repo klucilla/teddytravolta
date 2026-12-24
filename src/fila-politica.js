@@ -15,11 +15,14 @@ const QUEUE_PRIORITY = {
   gift: 100,
   milestone: 90,
   comment: 80,
+  memoria: 75, // confirmação de !lembrar / !esquecer (resposta a um pedido de quem está no chat)
   share: 60,
   challenge: 55, // anúncio do desafio
   likes: 50,
   idle: 45,
+  coletiva: 45, // boas-vindas coletivas do diretor (mesmo peso do puxar papo)
   follow: 40,
+  retorno: 35, // "olha quem voltou" (memória de espectadores): acima da entrada comum
   join: 20,
 };
 
@@ -29,6 +32,9 @@ const QUEUE_PRIORITY = {
 // lançado com a fila vazia.
 const QUEUE_TTL = {
   join: 30,
+  coletiva: 30,
+  retorno: 60,
+  memoria: 90,
   idle: 20,
   likes: 60,
   milestone: 60,

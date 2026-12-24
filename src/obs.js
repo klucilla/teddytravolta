@@ -179,6 +179,49 @@ export class ObsController {
       .filter((s) => !danceScenes.includes(s));
   }
 
+  /** Próxima dança agora (painel). Respeita o modo manual e o OBS desconectado. */
+  async proximaDanca() {
+    if (!this.connected || this.manual || this.celebrationTimer) return false;
+    await this.#goToDance();
+    return true;
+  }
+
+  /** Encerra já a cena temporária (fala interrompida no painel) e volta para a dança. */
+  async encerrarCenaTemporaria() {
+    if (!this.celebrationTimer) return false;
+    clearTimeout(this.celebrationTimer);
+    this.celebrationTimer = null;
+    if (!this.connected || this.manual) return false;
+    await this.#goToDance();
+    return true;
+  }
+
+  /**
+   * A gravação do OBS está ativa? Só LÊ o status (central de cortes): o Teddy nunca inicia
+   * nem para a gravação. null se o OBS não respondeu.
+   * @returns {Promise<{ ativa: boolean, pausada: boolean, duracaoMs: number } | null>}
+   */
+  async statusGravacao() {
+    if (!this.connected) return null;
+    try {
+      const r = await comPrazo(this.obs.call('GetRecordStatus'), OBS_TIMEOUT_MS, 'status da gravação');
+      return { ativa: !!r.outputActive, pausada: !!r.outputPaused, duracaoMs: Number(r.outputDuration) || 0 };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Marca um capítulo na gravação (só Hybrid MP4, OBS 30.2+). false se não deu. */
+  async marcarCapitulo(nome) {
+    if (!this.connected) return false;
+    try {
+      await comPrazo(this.obs.call('CreateRecordChapter', { chapterName: nome }), OBS_TIMEOUT_MS, 'capítulo da gravação');
+      return true;
+    } catch {
+      return false; // formato sem capítulos ou OBS antigo: o arquivo de destaques basta
+    }
+  }
+
   /** Atalho: cena de comemoração (presentes). */
   celebrate(seconds) {
     return this.showTemporary(config.obs.sceneCelebration, seconds);

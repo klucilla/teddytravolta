@@ -242,6 +242,9 @@ export class TikTokSource extends EventEmitter {
     this.#ouvir(WebcastEvent.ROOM_USER, 'roomUser', (data) => this.#updateViewers(normalizarEspectadores(data)));
     this.#ouvir(WebcastEvent.LIKE, 'like', (data) => this.#onLike(data));
     this.#ouvir(WebcastEvent.CHAT, 'chat', (data) => this.emit('comment', normalizarComentario(data)));
+    // TikTok Shop (produto fixado na live): por enquanto só registra o formato do 1º evento,
+    // para uma live real já trazer dados para planejar a integração com a loja.
+    this.#ouvir(WebcastEvent.OEC_LIVE_SHOPPING, 'loja', (data) => this.emit('loja', data));
 
     conexao.on(WebcastEvent.STREAM_END, () => {
       log('tiktok', 'a live terminou ou foi suspensa pelo TikTok');

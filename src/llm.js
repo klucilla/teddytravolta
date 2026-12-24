@@ -14,11 +14,18 @@ const PERSONA =
 let llmOk = null; // cache do "está vivo?" para não logar a cada chamada
 
 /**
+ * Controle do operador em tempo de execução (painel), sem mexer na configuração:
+ * silenciada = nenhuma frase da IA (volta tudo às frases fixas);
+ * chatSuspenso = a IA continua nas frases, mas não responde comentários.
+ */
+export const controleIA = { silenciada: false, chatSuspenso: false };
+
+/**
  * A IA está em condições de responder o chat agora? false se desligada no .env ou se a
  * última tentativa falhou (o overlay deixa de prometer "o Teddy responde você").
  */
 export function iaDisponivel() {
-  return config.llm.enabled && llmOk !== false;
+  return config.llm.enabled && llmOk !== false && !controleIA.silenciada;
 }
 
 // Disjuntor: com o Ollama fora do ar, cada evento esperava o timeout inteiro antes do
@@ -30,6 +37,7 @@ let iaPausadaAte = 0;
  * Chamada base ao Ollama. Retorna o texto (1 linha) ou null em qualquer falha.
  */
 async function ask(instruction, { temperature = 0.8, maxTokens = 60 } = {}) {
+  if (controleIA.silenciada) return null;
   if (Date.now() < iaPausadaAte) return null;
   const prompt = `${PERSONA}\n\n${instruction}`;
   try {
@@ -127,9 +135,12 @@ export async function generatePhrase(event) {
     join: `Dê boas-vindas calorosas a ${event.nome}, que acabou de entrar na sala.`,
     meta: 'Comemore com a galera: a meta da live foi batida! Agradeça a todos com muita festa.',
     challenge_win: `Anuncie com festa que ${event.nome} venceu o desafio-relâmpago e manda um salve especial pra essa pessoa.`,
+    coletiva:
+      'Chegou muita gente nova na live de uma vez. Dê boas-vindas para todo mundo junto e convide a ' +
+      'galera a comentar de onde está assistindo. Não cite nomes.',
   }[event.type];
   if (!alvo) return null;
-  return ask(`${alvo} Use o nome da pessoa na frase.`, { temperature: 0.9 });
+  return ask(event.type === 'coletiva' ? alvo : `${alvo} Use o nome da pessoa na frase.`, { temperature: 0.9 });
 }
 
 // Recusa do modelo que não veio no formato da sentinela ("Comentário bloqueado.",
@@ -156,6 +167,7 @@ export async function generateEngagement() {
  */
 export async function respondToComment({ user, text }) {
   if (!config.llm.enabled || !config.llm.comments) return null;
+  if (controleIA.silenciada || controleIA.chatSuspenso) return null;
   const comentario = prepararComentario(text);
   if (!comentario) return null;
 

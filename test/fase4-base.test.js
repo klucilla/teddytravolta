@@ -1,0 +1,56 @@
+// Fase 4, base: com todas as funcionalidades extras desligadas, o Teddy é exatamente o de
+// antes — nenhuma porta nova, nenhuma pasta ou arquivo criado. E o ponto de escuta de
+// eventos (que as extras usam) entrega o que acontece na live.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import * as proto from 'tiktok-live-proto/v3';
+import { config } from '../src/config.js';
+import { iniciarTeddy } from '../src/teddy.js';
+
+const portaAberta = (porta) =>
+  new Promise((resolve) => {
+    const s = net.connect(porta, '127.0.0.1');
+    s.on('connect', () => {
+      s.destroy();
+      resolve(true);
+    });
+    s.on('error', () => resolve(false));
+  });
+
+test('extras desligadas: sem porta do painel, sem pasta de dados; eventos chegam ao ponto de escuta', async () => {
+  const dados = path.join(os.tmpdir(), `teddy-teste-${process.pid}-${Date.now()}`);
+  Object.assign(config, { simulator: false, tiktokUsername: 'ensaio', overlayPort: 0, dadosDir: dados });
+  Object.assign(config.painel, { enabled: false, port: 39871 });
+  assert.equal(config.memoria.enabled || config.diretor.enabled || config.cortes.enabled, false);
+
+  let conexao;
+  const teddy = await iniciarTeddy({
+    semObs: true,
+    aquecer: false,
+    criarConexao: () => {
+      conexao = new EventEmitter();
+      conexao.connect = async () => ({ roomId: 'sala-teste' });
+      conexao.disconnect = async () => {};
+      return conexao;
+    },
+  });
+  try {
+    assert.equal(fs.existsSync(dados), false, 'nenhuma pasta de dados criada');
+    assert.equal(await portaAberta(39871), false, 'nenhum painel escutando');
+
+    const recebidos = [];
+    teddy.orq.eventos.on('evento', (e) => recebidos.push(e.tipo));
+    const presente = proto.WebcastGiftMessage.decode(new Uint8Array(0));
+    presente.user = { ...proto.User.decode(new Uint8Array(0)), nickname: 'Ana', id: '1' };
+    presente.gift = { ...proto.Gift.decode(new Uint8Array(0)), name: 'Rosa', diamondCount: 1, type: 2 };
+    conexao.emit('gift', presente);
+    assert.deepEqual(recebidos, ['gift']);
+  } finally {
+    await teddy.parar();
+  }
+});

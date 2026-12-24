@@ -17,6 +17,14 @@ CLAUDE.md
 AGENTS.md
 scripts/
 
+# Dados locais da live (moram em DADOS_DIR, fora do projeto; aqui so por garantia)
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+memoria.chave
+memoria.trava
+voz-temporaria/
+
 # Logs, caches e temporarios
 *.log
 logs/

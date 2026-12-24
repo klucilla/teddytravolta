@@ -2,6 +2,7 @@
 // Separada do index.js (que só cria as peças, os timers e o encerramento) para poder ser
 // testada com eventos exatos — o simulador é aleatório demais para provar, por exemplo,
 // que o vencedor do desafio e a meta são anunciados.
+import { EventEmitter } from 'node:events';
 import { config, log, paraLog } from './config.js';
 import { DESAFIOS } from './desafio.js';
 import { ThankQueue } from './queue.js';
@@ -10,7 +11,7 @@ import { ThankQueue } from './queue.js';
  * @param {{
  *   sessao: import('./sessao.js').SessaoLive,
  *   overlay: { broadcast: (m: any) => void, atualizarConfig: () => void, definirEstado: (fn: () => any[]) => void },
- *   obs: { celebrate: (s: number) => any, showTemporary: (cena: string, s: number) => any },
+ *   obs: { celebrate: (s: number) => any, showTemporary: (cena: string, s: number) => any, encerrarCenaTemporaria?: () => any },
  *   cfg?: any,
  *   opcoesFila?: any,
  *   agora?: () => number,
@@ -29,12 +30,33 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
   // até alguém dar Ctrl+C. Os agradecimentos já na fila continuam.
   let liveNoAr = false;
 
+  // Ponto de escuta único para as funcionalidades extras (painel, memória, diretor, cortes):
+  //   'evento'   { tipo, dados }  — tudo que chega do TikTok (já normalizado)
+  //   'anuncio'  anúncio          — o Teddy começou a anunciar
+  //   'fim'      anúncio          — terminou de falar
+  //   'descarte' { tipo, dados }  — a fila recusou o evento (cheia, boas-vindas em excesso)
+  //   'live'     { noAr, info }   — a live conectou ou caiu
+  const eventos = new EventEmitter();
+  const emitir = (nome, dados) => {
+    try {
+      eventos.emit(nome, dados);
+    } catch (e) {
+      log('teddy', `erro num ouvinte de "${nome}": ${e.message}`); // um extra com defeito não derruba a live
+    }
+  };
+
   const queue = new ThankQueue({
     ...opcoesFila,
+    // Fala interrompida pelo operador: o card sai da tela e a cena volta para a dança
+    onInterrompido: () => {
+      overlay.broadcast({ type: 'ocultar_card' });
+      Promise.resolve(obs.encerrarCenaTemporaria?.()).catch(() => {});
+    },
     onAnnounce: (a) => {
       bump();
       if (a.type === 'challenge') sessao.desafioAnunciado(a.trigger);
       overlay.broadcast(a);
+      emitir('anuncio', a);
       if (a.celebrationSeconds > 0) {
         obs.celebrate(a.celebrationSeconds); // presentes/marcos: festa
       } else if (a.shareSeconds > 0 && cfg.obs.sceneShare) {
@@ -53,8 +75,16 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
     onDone: (a) => {
       bump();
       if (a.type === 'challenge') sessao.desafioTerminouDeAnunciar();
+      emitir('fim', a);
     },
   });
+
+  /** Põe na fila e avisa os ouvintes se ela recusar (nenhum descarte some sem rastro). */
+  const enfileirar = (ev) => {
+    const entrou = queue.push(ev);
+    if (!entrou) emitir('descarte', { tipo: ev.type, dados: ev });
+    return entrou;
+  };
 
   // ===== Meta da live (barra de progresso no overlay) =====
   const metaBroadcast = () => {
@@ -63,8 +93,29 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
   };
   const somarMeta = (valor) => {
     const batida = sessao.somarMeta(valor);
-    if (batida) queue.push({ type: 'meta', metaTipo: cfg.meta.type, alvo: batida.alvo, value: batida.valor });
+    if (batida) enfileirar({ type: 'meta', metaTipo: cfg.meta.type, alvo: batida.alvo, value: batida.valor });
     if (sessao.metaAtiva) metaBroadcast();
+  };
+
+  // ===== Memória de espectadores (opcional; ligada pelas extras) =====
+  /** @type {any} */
+  let memoria = null;
+  /** Liga a memória (null desliga). Comandos e retorno passam a ser decididos aqui. */
+  function usarMemoria(m) {
+    memoria = m;
+    m?.on('esquecido', (chave) => {
+      // Esqueceu: nada pendente dessa pessoa pode sair depois (nem o que já está falando)
+      queue.descartar((ev) => ev.chaveMemoria === chave && ev.type === 'retorno');
+      const ap = queue.apresentacao;
+      if (ap && ap.announcement.type === 'retorno' && ap.announcement.chaveMemoria === chave) queue.interromper(ap.id);
+    });
+  }
+  const presenca = (ev) => {
+    try {
+      memoria?.registrarPresenca(ev.idNum);
+    } catch (e) {
+      log('memoria', `erro ao registrar presença: ${e.message}`);
+    }
   };
 
   // Estado entregue na hora a um overlay que conectar (ou recarregar) no meio da live
@@ -73,54 +124,93 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
   /** Liga os eventos de uma fonte (TikTok real ou simulador) à sessão e à fila. */
   function ligarTikTok(tiktok) {
     tiktok.on('gift', (g) => {
+      emitir('evento', { tipo: 'gift', dados: g });
+      presenca(g);
       bump();
-      queue.push({ type: 'gift', ...g });
+      enfileirar({ type: 'gift', ...g });
       if (cfg.meta.type === 'coins' && g.valorConhecido !== false) somarMeta(g.coins || 0);
     });
     tiktok.on('follow', (f) => {
+      emitir('evento', { tipo: 'follow', dados: f });
+      presenca(f);
       bump();
       if (!sessao.primeiraVez('follow', f)) return;
-      if (cfg.thankFollows) queue.push({ type: 'follow', ...f });
+      if (cfg.thankFollows) enfileirar({ type: 'follow', ...f });
       if (cfg.meta.type === 'followers') somarMeta(1);
     });
     tiktok.on('share', (s) => {
+      emitir('evento', { tipo: 'share', dados: s });
+      presenca(s);
       bump();
-      if (sessao.primeiraVez('share', s)) queue.push({ type: 'share', ...s });
+      if (sessao.primeiraVez('share', s)) enfileirar({ type: 'share', ...s });
     });
     // Boas-vindas só 1 a cada N entradas (lives movimentadas têm MUITAS entradas).
     // Entrar na sala NÃO conta como interação para o ocioso: numa live com gente entrando o
     // tempo todo, o Teddy nunca puxava papo, mesmo com o chat parado.
     tiktok.on('join', (j) => {
-      if (sessao.deveDarBoasVindas()) queue.push({ type: 'join', ...j });
+      emitir('evento', { tipo: 'join', dados: j });
+      // Quem pediu para ser lembrado e voltou em outra live ganha o "olha quem voltou" (fura
+      // o 1-a-cada-N). Uma decisão só: ou retorno, ou a entrada comum. WELCOME_EVERY=0
+      // continua desligando todas as boas-vindas.
+      let retorno = null;
+      try {
+        retorno = memoria?.aoEntrar(j.idNum) ?? null;
+      } catch (e) {
+        log('memoria', `erro ao consultar retorno: ${e.message}`);
+      }
+      if (cfg.welcomeEvery <= 0) return;
+      if (retorno) enfileirar({ type: 'retorno', user: j.user, vezes: retorno.vezes, chaveMemoria: retorno.chave });
+      else if (sessao.deveDarBoasVindas()) enfileirar({ type: 'join', ...j });
     });
     tiktok.on('likes', (l) => {
+      emitir('evento', { tipo: 'likes', dados: l });
       bump();
-      if (cfg.thankLikes) queue.push({ type: 'likes', ...l });
+      if (cfg.thankLikes) enfileirar({ type: 'likes', ...l });
     });
     // Comemora marcos de espectadores (10, 20, 30... conforme MILESTONE_EVERY)
     tiktok.on('milestone', (m) => {
+      emitir('evento', { tipo: 'milestone', dados: m });
       bump();
-      queue.push({ type: 'milestone', ...m });
+      enfileirar({ type: 'milestone', ...m });
     });
     tiktok.on('comment', (c) => {
+      // !lembrar / !esquecer: tratados ANTES de tudo (não vão para a IA, o desafio, os
+      // contadores nem o log de chat)
+      let comando = null;
+      try {
+        comando = memoria?.tratarComando(c) ?? null;
+      } catch (e) {
+        log('memoria', `erro no comando: ${e.message}`);
+      }
+      if (comando) {
+        if (comando.recusado) log('memoria', `!${comando.acao} recusado: ${comando.recusado}`);
+        else enfileirar({ type: 'memoria', user: c.user, resultado: comando.resultado, chaveMemoria: comando.chave });
+        return;
+      }
+      emitir('evento', { tipo: 'comment', dados: c });
+      presenca(c);
       bump();
       log('chat', cfg.logChat ? `${c.user}: ${paraLog(c.text)}` : `${c.user} comentou`);
       // Desafio-relâmpago: o primeiro comentário que for só o gatilho vence
       if (sessao.comentarioVenceDesafio(c.text)) {
         log('desafio', `🏆 vencedor: ${c.user}`);
-        queue.push({ type: 'challenge_win', ...c });
+        enfileirar({ type: 'challenge_win', ...c });
         return; // o campeão já ganha o anúncio; não precisa da resposta normal da IA
       }
-      if (sessao.deveResponderComentario(tiktok.currentViewers)) queue.push({ type: 'comment', ...c });
+      if (sessao.deveResponderComentario(tiktok.currentViewers)) enfileirar({ type: 'comment', ...c });
     });
     tiktok.on('connected', (info) => {
       if (sessao.conectou(info)) metaBroadcast();
+      // Só a live real com sala conhecida conta para a memória (simulador nunca)
+      memoria?.definirSala(info.mode === 'live' && info.roomId ? info.roomId : null);
       liveNoAr = true;
+      emitir('live', { noAr: true, info });
       bump(); // o ocioso conta a partir da (re)conexão, não de antes da queda
       log('teddy', `TikTok conectado (${info.mode})`);
     });
     tiktok.on('disconnected', () => {
       liveNoAr = false;
+      emitir('live', { noAr: false });
       sessao.desconectou();
       log('teddy', 'TikTok desconectado: falas de engajamento e desafios em pausa até a live voltar');
     });
@@ -128,11 +218,12 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
 
   /** Timer do desafio: lança um, se for um momento tranquilo. `sortear` só para testes. */
   function tickDesafio(sortear = () => DESAFIOS[Math.floor(Math.random() * DESAFIOS.length)]) {
+    if (queue.pausada) return false;
     if (!sessao.podeLancarDesafio({ liveNoAr, filaOcupada: queue.size > 0 || queue.busy })) return false;
     const d = sortear();
     sessao.desafioLancado();
     bump();
-    queue.push({ type: 'challenge', trigger: d.trigger, anuncio: d.anuncio, windowSec: cfg.challenge.windowSec });
+    enfileirar({ type: 'challenge', trigger: d.trigger, anuncio: d.anuncio, windowSec: cfg.challenge.windowSec });
     log('desafio', `lançado: "${d.trigger}" (a janela abre quando o Teddy anunciar)`);
     return true;
   }
@@ -140,10 +231,10 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
   /** Timer do ocioso: se ninguém interagir por IDLE_PROMPT_SECONDS, o Teddy puxa papo. */
   function tickOcioso() {
     if (cfg.idlePromptSeconds <= 0) return false;
-    if (!liveNoAr || queue.size > 0 || queue.busy) return false;
+    if (queue.pausada || !liveNoAr || queue.size > 0 || queue.busy) return false;
     if (agora() - ultimaAtividade < cfg.idlePromptSeconds * 1000) return false;
     bump();
-    queue.push({ type: 'idle' });
+    enfileirar({ type: 'idle' });
     return true;
   }
 
@@ -155,7 +246,10 @@ export function criarOrquestracao({ sessao, overlay, obs, cfg = config, opcoesFi
 
   return {
     queue,
+    eventos,
+    enfileirar,
     ligarTikTok,
+    usarMemoria,
     tickDesafio,
     tickOcioso,
     tickOverlay,
